@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openskydive"
+dynamic = ["version"]
+description = "Real-time computer use with the open-weight OpenSkydive motor model (research preview)"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.9"
+authors = [{ name = "Approximate Labs" }]
+keywords = ["computer-use", "gui-agent", "desktop-control", "real-time"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+]
+dependencies = [
+    "requests>=2.31",
+    "Pillow>=10.0",
+    "python-xlib>=0.33; sys_platform == 'linux'",
+    "pyobjc-framework-Quartz>=10.0; sys_platform == 'darwin'",
+    "pyobjc-framework-ApplicationServices>=10.0; sys_platform == 'darwin'",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.urls]
+Homepage = "https://openskydive.ai"
+Repository = "https://github.com/approximatelabs/OpenSkydive"
+Model = "https://huggingface.co/approximatelabs/OpenSkydive-9B-v0.1-pre-alpha"
+
+[project.scripts]
+openskydive = "openskydive.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "openskydive.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["openskydive*"]
+
+[tool.setuptools.package-data]
+openskydive = ["system_prompt.txt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

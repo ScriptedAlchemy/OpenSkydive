@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+.affordance/
+affordance.local.yaml
+*.sock

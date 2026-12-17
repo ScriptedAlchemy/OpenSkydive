@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+build/
+dist/
+.pytest_cache/
+.DS_Store
+
+# local run artifacts (traces and frames may contain screenshots of your screen)
+openskydive-runs/
+openskydive-doctor.jpg
+
+# motor server checkout, caches and logs created by server/setup.sh
+server/.sash/
+server/logs/

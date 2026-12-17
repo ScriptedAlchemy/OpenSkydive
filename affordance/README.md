@@ -1,0 +1,249 @@
+# OpenSkydive 3-lane Affordance runtime (advanced)
+
+This directory holds the multi-model orchestration runtime used for the `v0.1-pre-alpha`
+three-model demos: a voice lane, an asynchronous planner lane and the fast motor lane, arbitrated
+by one root coordinator. It is written as TSX apps for
+[Affordance](https://github.com/approximatelabs/affordance), a runtime that runs apps as agents
+against model servers and machines.
+
+**This is the advanced path.** It needs four moving parts (an `affordance` build, a motor server, a
+planner model server and a desktop agent). If you just want to try the model, start with the
+standalone `openskydive` CLI described in the [repository README](../README.md).
+
+> Research preview. The motor model requires supervised operation. Run this against a VM or a
+> disposable desktop, not a machine holding anything you care about.
+
+## What is here
+
+| File | Role |
+|---|---|
+| `affordance.yaml` | The deployment: model bindings, machines, the root instance and its props. |
+| `affordance.sash.yaml` | Overlay that routes the motor lane through the OpenSkydive SASH motor server (`/v1/chat/completions`). This is the path used for the released weights. |
+| `openskydive.tsx` | **Root coordinator** (no model). Owns the objective, mode (`ACT` / `QUIET_HOLD` / `DONE_QUIET`), pause state, the control generation counter and the motor lease; applies intents in sequence order; fences planner directives that predate a stop or goal change; serves the HTTP control surface. |
+| `voice.tsx`, `voice_bridge.py`, `voice_intent_stream.py` | **Lane 1, voice / intent.** Classifies text or transcribed speech as `kill`, `quiet`, `resume`, `tutor`, `coach`, `reflex` or `goal`. Stop and prohibition phrases are dispatched to the root with immediate priority. `voice_bridge.py` is a persistent command machine; local speech-to-text is optional. |
+| `slow_brain.tsx` | **Lane 2, slow brain.** An asynchronous planner that wakes on keyframes, stalls, tutor questions and goal changes, looks at the screenshot, and hands the motor a directive (optionally with a target point, drag target, path, stop condition or `complete`). |
+| `motor.tsx`, `motor.tss` | **Lane 3, fast motor.** The closed loop: fetch a frame from the desktop agent, call the motor model, validate the 6-slice action strictly, post it to the desktop agent. |
+| `desktop_agent/in_vm_stream_agent.py` | The process that runs on the desktop being controlled (X11): screen capture with the cursor composited in, input injection, pause / release. |
+| `smoke_test.py` | GPU-free end-to-end test: the real `affordance` binary against mock desktop, motor and planner servers. |
+| `verify_3model_stack.py` | A second verifier that additionally needs a live planner endpoint. |
+
+## Prerequisites
+
+### 1. Build Affordance
+
+```bash
+git clone https://github.com/approximatelabs/affordance.git
+cd affordance
+cargo build --release          # Rust 1.89 or newer
+export AFFORDANCE_HOME="$PWD"
+export PATH="$AFFORDANCE_HOME/target/release:$PATH"
+```
+
+`AFFORDANCE_HOME` is required: `affordance.yaml` reads the TSX library from
+`$AFFORDANCE_HOME/views` and tokenizers from `$AFFORDANCE_HOME/ref/tokenizers`. If it is unset,
+`affordance` stops with an error naming the variable.
+
+Version: this runtime needs priority and coalesced events, buffered durability, binary HTTP,
+persistent command machines and the `deepseek-ai/DeepSeek-V4.1-Flash-1214` template, which landed in
+Affordance pull requests #33 to #35 (commit `4eb24b3`); older commits lack them. The smoke test
+below was run against `main` at commit `03cfac6`, so use that commit or newer.
+
+### 2. Add the two tokenizer files
+
+The Affordance repository does not track tokenizer files, so add the two this deployment names:
+
+```bash
+cd "$AFFORDANCE_HOME"
+
+# Planner tokenizer. The DeepSeek-V4.1-Flash file from Affordance's test-tokenizer release is
+# the same tokenizer; this deployment looks for it under the -1214 name.
+./tools/fetch-test-tokenizers.sh
+cp ref/tokenizers/deepseek-ai__DeepSeek-V4.1-Flash.json \
+   ref/tokenizers/deepseek-ai__DeepSeek-V4.1-Flash-1214.json
+
+# Motor tokenizer: the tokenizer.json shipped with the model weights.
+cp /path/to/OpenSkydive-9B-v0.1-pre-alpha/tokenizer.json \
+   ref/tokenizers/LumineResearch__Lumine2.json
+```
+
+To keep tokenizers somewhere else, override the paths with `--set` or an `affordance.local.yaml`
+beside `affordance.yaml` (keys `app.tokenizer`, `model.tokenizer`, `models.lumine2.tokenizer`,
+`models.deepseek_v41.tokenizer`).
+
+### 3. A motor endpoint
+
+Serve the OpenSkydive weights with the SASH motor server as described in the
+[repository README](../README.md), then use the `affordance.sash.yaml` overlay and point `SASH_URL`
+at it (default `http://127.0.0.1:19891`).
+
+`affordance.yaml` on its own binds the motor as `kind: sglang` (token-level `/generate` at
+`LUMINE2_URL`). Use that only if you have an SGLang server that serves this model; the released
+demos used the SASH overlay.
+
+### 4. A planner endpoint
+
+The slow brain is bound to `deepseek-ai/DeepSeek-V4.1-Flash-1214` served by SGLang (token-level
+`/generate`) at `DEEPSEEK_URL` (default `http://127.0.0.1:30001`). Using a different planner means
+changing the `models.deepseek_v41` binding (template, tokenizer, endpoint kind) in
+`affordance.yaml`; that has not been tested here.
+
+### 5. The desktop agent, on the machine being controlled
+
+The agent needs an X11 session (`DISPLAY`) and Python with Pillow, python-xlib, PyAutoGUI and Flask:
+
+```bash
+pip install pillow python-xlib pyautogui flask
+export SKYDIVE_CONTROL_TOKEN="$(openssl rand -hex 16)"
+DISPLAY=:0 python3 desktop_agent/in_vm_stream_agent.py --host 127.0.0.1 --port 8000
+```
+
+It serves `GET /health`, `GET /frame.jpg` (1280x720 JPEG with the cursor drawn in), `GET /mjpeg`,
+`POST /act`, `POST /pause`, `POST /resume` and `POST /release_held`. When `SKYDIVE_CONTROL_TOKEN`
+is set the agent requires it on the control and frame routes, and the runtime forwards the same
+variable as the `X-Skydive-Token` header, so export the same value where you launch `affordance`.
+
+The agent injects mouse and keyboard input for whoever can reach it, so it binds `127.0.0.1` by
+default. If the runtime is on another machine (for example the agent runs inside a VM and the
+runtime on the host), pass `--host` with that interface's address, set the token, and keep it on a
+private network.
+
+The cursor is drawn as a vector arrow. To composite a cursor image instead, put a 24x24 RGBA PNG
+named `ubuntu_cursor_24.png` beside the agent, or set `SKYDIVE_CURSOR_SPRITE` to its path.
+
+### 6. Optional: local speech-to-text
+
+Text intents work with no extra packages. For spoken input, install one backend where the voice
+bridge runs: `pip install faster-whisper numpy` (uses `tiny.en` on CPU), or a package that
+provides the `moonshine_onnx` module. `OPENSKYDIVE_ASR_BACKEND` selects `auto` (default),
+`faster_whisper` or `moonshine`. Set
+`VOICE_PYTHON` to the interpreter that has the backend installed.
+
+## Run
+
+The runtime starts in `ACT` mode and begins working on its objective as soon as it is up, so set
+the objective before launching. From this directory:
+
+```bash
+export AFFORDANCE_HOME=/path/to/affordance
+export SKYDIVE_OBJECTIVE="Open the text editor and type hello"
+
+SASH_URL=http://127.0.0.1:19891 \
+DEEPSEEK_URL=http://127.0.0.1:30001 \
+VM_AGENT_URL=http://127.0.0.1:8000 \
+affordance serve . -f affordance.sash.yaml \
+  --listen 127.0.0.1:8896 --control ./openskydive.sock
+```
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `AFFORDANCE_HOME` | required | Affordance checkout (library and tokenizers). |
+| `SASH_URL` | `http://127.0.0.1:19891` | SASH motor server (with `affordance.sash.yaml`). |
+| `LUMINE2_URL` | `http://127.0.0.1:30002` | SGLang motor server (without the overlay). |
+| `DEEPSEEK_URL` | `http://127.0.0.1:30001` | SGLang planner server. |
+| `VM_AGENT_URL` | `http://127.0.0.1:8000` | Desktop agent. |
+| `SKYDIVE_CONTROL_TOKEN` | empty | Desktop agent token, sent as `X-Skydive-Token`. |
+| `SKYDIVE_OBJECTIVE` | a GIMP drawing task | Initial objective. |
+| `VOICE_PYTHON` | `python3` | Interpreter for the voice bridge. |
+| `VOICE_BRIDGE` | `voice_bridge.py` | Voice bridge script. |
+
+Paths inside the yaml files are resolved relative to the yaml file, but the voice bridge is a
+command, so `voice_bridge.py` is resolved relative to the directory you launch `affordance` from.
+Launch from this directory, or set `VOICE_BRIDGE` to an absolute path.
+
+The journal goes to `.affordance/` beside `affordance.yaml`. A second launch that finds an earlier
+run there asks for `--fresh` (start over) or `--restore` (continue). The deployment stops itself
+after an hour (`max_wall_s: 3600`).
+
+## Control surface
+
+With `affordance serve`, the root coordinator answers on the `--listen` address:
+
+```bash
+# State: mode, paused, objective, active directive, counters.
+curl -s http://127.0.0.1:8896/status
+
+# Latest frame the motor saw.
+curl -s http://127.0.0.1:8896/frame.jpg -o frame.jpg
+
+# Give a new goal. The text goes through the same classifier as voice input.
+curl -s http://127.0.0.1:8896/intent -H 'content-type: application/json' \
+  -d '{"text": "open the calculator"}'
+
+# Stop. "stop", "wait", "don't click" and similar phrases are classified as kill / quiet.
+curl -s http://127.0.0.1:8896/intent -H 'content-type: application/json' \
+  -d '{"text": "stop"}'
+
+# Stop without relying on the classifier.
+curl -s http://127.0.0.1:8896/intent -H 'content-type: application/json' \
+  -d '{"emergency": true, "forced_kind": "kill"}'
+
+# Resume after a stop.
+curl -s http://127.0.0.1:8896/intent -H 'content-type: application/json' \
+  -d '{"text": "resume"}'
+```
+
+`POST /intent` also accepts `mode`, `forced_kind` (`kill`, `quiet`, `resume`, `tutor`, `coach`,
+`reflex`, `goal`), `seq`, and the spatial hints `point`, `drag_to`, `path` and `until`.
+`POST /audio` takes `{"wav_base64": "..."}` and runs it through the voice bridge's speech-to-text.
+
+A stop is handled ahead of queued work: the runtime pauses the desktop agent, asks it to release
+held keys and buttons, and moves to `QUIET_HOLD`, where it stays until it is told to resume or
+given a new goal. Check `paused` and `mode` in `/status` to confirm.
+
+The control socket (`--control`) speaks JSON lines. `{"type": "status"}` reports the run,
+`{"type": "event", "target": "root", "name": "shutdown", "payload": {}}` stops the coordinator
+cleanly, and `{"type": "close", "timeout_ms": 2000}` ends the run.
+
+## Smoke test (no GPU)
+
+`smoke_test.py` starts the real `affordance` binary against local mock servers for the desktop
+agent, the motor and the planner, and checks the action contract, stop and pause behaviour,
+intent ordering, directive fencing, context rollover and replay. It needs only the Python standard
+library, the `affordance` binary and the two tokenizer files from step 2.
+
+```bash
+export AFFORDANCE_HOME=/path/to/affordance
+python3 smoke_test.py
+```
+
+`AFFORDANCE_BIN` overrides the binary (default `$AFFORDANCE_HOME/target/release/affordance`), and
+`LUMINE2_TOKENIZER` / `DEEPSEEK_TOKENIZER` override the tokenizer files the test loads. It prints a
+JSON report and exits 0 when all 10 suites pass, which takes about two minutes.
+
+Two components carry their own self-tests, which use mocks and touch no display:
+
+```bash
+python3 desktop_agent/in_vm_stream_agent.py --self-test   # needs pillow and flask
+python3 voice_intent_stream.py
+```
+
+`verify_3model_stack.py` runs the same stack against a live planner at `DEEPSEEK_URL`; it is not
+part of the GPU-free check.
+
+## Caveats
+
+- **Supervise it.** The motor model clicks on targets that are not there and undershoots long
+  drags; see the model card for measured limitations. Keep a stop within reach (`/intent` above)
+  and prefer a VM.
+- **It starts acting immediately** on `SKYDIVE_OBJECTIVE`. With no objective set it uses the
+  built-in GIMP example.
+- **X11 only.** The desktop agent captures and injects through X11. It does not support Wayland
+  or macOS.
+- **Frame size.** Frames are 1280x720. `motor.tss` pins the image token count (`tok-size: 920`)
+  for the SGLang binding because Affordance has no media metrics for this model yet; change it if
+  you serve another resolution.
+- **Cadence.** `auto_tick_ms: 200` sets a ceiling of about 4 to 5 motor ticks per second before
+  inference. Each tick also waits for capture, motor inference and a 132 ms synchronous action
+  chunk, so the live loop is slower than the tick rate: the released demo recordings measured
+  between about 0.4 and 1.7 motor decisions per second while acting (model card, section 7).
+- **Do not bind SASH as `kind: chat`.** Affordance's chat binding dispatches only structured tool
+  calls, and SASH returns the action as plain text. The overlay binds SASH as an HTTP machine and
+  parses the action in `motor.tsx`.
+- **Journals grow.** With `fsync: false` the run still writes full replayable journals and spills
+  frames of 64 KiB or more to `.affordance/blobs/`. Clear or archive `.affordance/` between long
+  sessions.
+- **Planner coupling.** The planner lane has only been run with DeepSeek-V4.1-Flash-1214 on SGLang.
+
+## License
+
+Apache-2.0, as for the rest of this repository.

@@ -1,0 +1,17 @@
+OpenSkydive
+Copyright 2026 Approximate Labs
+
+This product includes a patch (server/patches/0001-openskydive-sash-motor.patch)
+against the SASH serving engine from LumineResearch/Lumine2
+(https://github.com/LumineResearch/Lumine2), which is licensed under the
+Apache License, Version 2.0. The patch modifies files in server/sash/ of that
+project and adds two files; it is applied to a pinned upstream commit by
+server/setup.sh. The upstream project and its bundled third-party components
+keep their own licenses and notices.
+
+The motor system prompt in openskydive/system_prompt.txt follows the prompt
+format published with Lumine-2.
+
+Model weights are not part of this repository. OpenSkydive-9B is distributed
+separately, under its own terms, at
+https://huggingface.co/approximatelabs/OpenSkydive-9B-v0.1-pre-alpha

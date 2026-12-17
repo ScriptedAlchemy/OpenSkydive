@@ -1,0 +1,35 @@
+# Overlay for routing Lane 3 (Fast Motor) through the OpenSkydive SASH motor server
+# (`POST /v1/chat/completions`, the serving path used for the released weights; see ../server/).
+#
+# Usage (from this directory; AFFORDANCE_HOME must be set, see affordance.yaml):
+#   SASH_URL=http://127.0.0.1:19891 \
+#   DEEPSEEK_URL=http://127.0.0.1:30001 \
+#   VM_AGENT_URL=http://127.0.0.1:8000 \
+#   affordance serve . -f affordance.sash.yaml \
+#     --listen 127.0.0.1:8896 --control ./openskydive.sock
+
+machines:
+  sash:
+    kind: http
+    url: ${SASH_URL:-http://127.0.0.1:19891}
+    timeout_ms: 15000
+    max_request_bytes: 8388608
+    max_response_bytes: 4194304
+
+instances:
+  - id: root
+    model: null
+    dedicated_worker: true
+    max_new: 512
+    props:
+      root_objective: "${SKYDIVE_OBJECTIVE:-Draw a smooth red circle on the GIMP canvas and save it.}"
+      keyframe_every: 5
+      stall_threshold: 4
+      auto_tick_ms: 200
+      max_motor_turns: 12
+      max_slow_turns: 8
+      motor_backend: sash
+      escalate_think: true
+      escalate_max_tokens: 768
+      escalate_timeout_ms: 6000
+      escalate_stall_threshold: 2

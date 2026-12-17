@@ -1,0 +1,7 @@
+/* Fast Motor layout sheet for Lumine-2 (Qwen3.5-9B 1280x720 vision grid).
+ * SGLang collapses each placeholder run back to a single <|image_pad|> before
+ * vision expansion; tok-size budgets 920 tokens per 1280x720 frame against
+ * the binding context window. */
+img {
+  tok-size: 920;
+}
