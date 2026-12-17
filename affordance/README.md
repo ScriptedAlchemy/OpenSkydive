@@ -13,6 +13,44 @@ standalone `openskydive` CLI described in the [repository README](../README.md).
 > Research preview. The motor model requires supervised operation. Run this against a VM or a
 > disposable desktop, not a machine holding anything you care about.
 
+## Quick start
+
+Once the prerequisites below are in place, the whole thing is two commands on the desktop you want
+controlled (an X11 session):
+
+```bash
+export AFFORDANCE_HOME=/path/to/affordance        # built checkout, see Prerequisites
+./start.sh                                        # motor + planner + voice lanes, desktop agent
+```
+
+`start.sh` checks that the motor and planner servers answer, starts the desktop agent and the
+runtime, and leaves the agent **holding still** until you give it a goal. In a second terminal:
+
+```bash
+python3 talk.py                  # type goals; "stop" or an empty line freezes it
+python3 talk.py --mic            # push-to-talk (pip install sounddevice numpy)
+python3 talk.py --wav cmd.wav    # send a recorded command
+```
+
+```text
+> click the save button
+  understood as goal, mode ACT
+> status
+[finished, holding still] goal: click the save button
+> stop
+  understood as kill, mode QUIET_HOLD
+```
+
+Speech is transcribed locally by the runtime (faster-whisper `tiny.en` on CPU; install it where
+`VOICE_PYTHON` points). Saying "stop" freezes the motor the same way typing it does. Press Ctrl+C
+in the `start.sh` terminal to shut everything down and release any held keys or buttons.
+
+What to expect: for a simple goal ("click the save button") the planner tells the motor what to
+do, the motor does it, the planner confirms, and the runtime goes quiet (`DONE_QUIET`), typically
+about three seconds after you finish speaking. A spoken or typed "stop" freezes the motor in about
+0.2 s. Multi-step goals run in order but are rougher: expect an occasional repeated click and the
+motor carrying on a little past the end before the planner calls it done.
+
 ## What is here
 
 | File | Role |
@@ -24,6 +62,8 @@ standalone `openskydive` CLI described in the [repository README](../README.md).
 | `slow_brain.tsx` | **Lane 2, slow brain.** An asynchronous planner that wakes on keyframes, stalls, tutor questions and goal changes, looks at the screenshot, and hands the motor a directive (optionally with a target point, drag target, path, stop condition or `complete`). |
 | `motor.tsx`, `motor.tss` | **Lane 3, fast motor.** The closed loop: fetch a frame from the desktop agent, call the motor model, validate the 6-slice action strictly, post it to the desktop agent. |
 | `desktop_agent/in_vm_stream_agent.py` | The process that runs on the desktop being controlled (X11): screen capture with the cursor composited in, input injection, pause / release. |
+| `start.sh` | One-command launcher: preflight checks, desktop agent, runtime, idle until told. |
+| `talk.py` | Client for typing or speaking goals and stopping (standard library only; `--mic` needs `sounddevice`). |
 | `smoke_test.py` | GPU-free end-to-end test: the real `affordance` binary against mock desktop, motor and planner servers. |
 | `verify_3model_stack.py` | A second verifier that additionally needs a live planner endpoint. |
 
@@ -92,10 +132,17 @@ changing the `models.deepseek_v41` binding (template, tokenizer, endpoint kind) 
 The agent needs an X11 session (`DISPLAY`) and Python with Pillow, python-xlib, PyAutoGUI and Flask:
 
 ```bash
-pip install pillow python-xlib pyautogui flask
+sudo apt install python3-tk                      # PyAutoGUI needs Tk on Linux
+pip install pillow flask pyautogui
+pip install --force-reinstall python-xlib        # see the note below
 export SKYDIVE_CONTROL_TOKEN="$(openssl rand -hex 16)"
 DISPLAY=:0 python3 desktop_agent/in_vm_stream_agent.py --host 127.0.0.1 --port 8000
 ```
+
+The second `pip` line matters. PyAutoGUI depends on an obsolete package (`python3-xlib`) that
+installs over python-xlib and makes screen capture about 30 times slower, which starves the motor
+loop. Reinstalling python-xlib afterwards restores the fast one; the agent refuses to start if it
+finds the old one.
 
 It serves `GET /health`, `GET /frame.jpg` (1280x720 JPEG with the cursor drawn in), `GET /mjpeg`,
 `POST /act`, `POST /pause`, `POST /resume` and `POST /release_held`. When `SKYDIVE_CONTROL_TOKEN`
@@ -120,8 +167,13 @@ provides the `moonshine_onnx` module. `OPENSKYDIVE_ASR_BACKEND` selects `auto` (
 
 ## Run
 
-The runtime starts in `ACT` mode and begins working on its objective as soon as it is up, so set
-the objective before launching. From this directory:
+`./start.sh` (see Quick start) is the easy way. It is a thin wrapper around the command below,
+plus health checks, the desktop agent, a fresh journal directory per launch, and an immediate
+hold so nothing moves until you ask. `start.sh --help` is not needed: every setting is an
+environment variable listed at the top of the script.
+
+To launch the runtime by hand: it starts in `ACT` mode and begins working on its objective as soon
+as it is up, so set the objective before launching. From this directory:
 
 ```bash
 export AFFORDANCE_HOME=/path/to/affordance
@@ -182,9 +234,16 @@ curl -s http://127.0.0.1:8896/intent -H 'content-type: application/json' \
   -d '{"text": "resume"}'
 ```
 
+**Sequence numbers.** Intents from every control surface are ordered by `seq`. The first goal may
+omit it, but after that a goal without a `seq` greater than the `last_intent_seq` reported by
+`/status` is dropped (see `dropped_intents` in `/status`), on both `/intent` and `/audio`. Stops are
+exempt: `kill` and `quiet` always apply. `talk.py` handles this for you; with `curl`, add
+`"seq": <last_intent_seq + 1>`.
+
 `POST /intent` also accepts `mode`, `forced_kind` (`kill`, `quiet`, `resume`, `tutor`, `coach`,
 `reflex`, `goal`), `seq`, and the spatial hints `point`, `drag_to`, `path` and `until`.
-`POST /audio` takes `{"wav_base64": "..."}` and runs it through the voice bridge's speech-to-text.
+`POST /audio` takes `{"wav_base64": "...", "seq": N}` and runs it through the voice bridge's
+speech-to-text; the reply's `asr.pushed` is the transcript.
 
 A stop is handled ahead of queued work: the runtime pauses the desktop agent, asks it to release
 held keys and buttons, and moves to `QUIET_HOLD`, where it stays until it is told to resume or
@@ -243,6 +302,14 @@ part of the GPU-free check.
   frames of 64 KiB or more to `.affordance/blobs/`. Clear or archive `.affordance/` between long
   sessions.
 - **Planner coupling.** The planner lane has only been run with DeepSeek-V4.1-Flash-1214 on SGLang.
+  You need access to such a server; it is the one large piece this repository does not set up.
+- **Restart the desktop agent with the runtime.** The agent remembers the last pause it was given.
+  A runtime started against an agent left over from an earlier session comes up paused and stays
+  that way until it gets a goal. `start.sh` always starts a fresh agent.
+- **It leans on the planner to finish.** The motor decides what to press; the planner decides when
+  the goal is met. If the planner server is slow or unreachable the motor keeps working from the
+  goal alone and may repeat an action, so be careful with toggles and anything a second click
+  undoes, and keep "stop" within reach.
 
 ## License
 

@@ -26,6 +26,15 @@ const LUMINE2_SYSTEM_PROMPT = [
   "Use LB/RB/MB for mouse buttons.",
 ].join("\n");
 
+// The prompt the motor was trained with, byte-identical to openskydive/system_prompt.txt
+// (tests/test_runtime_prompt.py holds the two together). `<instruction>` is replaced by
+// the objective. The SASH lane uses this one: with the short prompt above the motor
+// repeats a click on every tick, while with the trained prompt it clicks once and then
+// holds still.
+export const TRAINED_MOTOR_SYSTEM_PROMPT =
+  "You are an experienced PC user with advanced keyboard and mouse skills. You understand desktop interfaces, applications, and timing, quickly identify relevant information in real-time screen images, and make precise decisions based on the current objective.\n\nYou receive consecutive historical images sampled at 200 ms intervals, along with their corresponding executed actions. Use the historical images, historical actions, current image, and current objective to plan the next 200 ms of input. Each action contains 6 time slices spaced 33 ms apart; the input for each slice remains active for 33 ms until the next slice begins.\n\nYou have two operating modes:\n\n1. Instant mode\n- Always output actions only.\n- Do not output any reasoning.\n\n2. Adaptive Thinking mode\n- Output actions only by default.\n- Output reasoning only when the situation changes significantly, the previous strategy no longer applies, or you need to reassess the objective or adjust your tactics.\n- If the previous strategy still applies, the objective has not changed, and the image provides no significant new information, output actions directly without reasoning.\n- Whenever you output reasoning, you must also output actions.\n\n**Output format**\n- In Instant mode, or when reasoning is unnecessary in Adaptive Thinking mode:\n<|action_start|>dx dy wheel<|action_sep|> k1 k2 k3<|action_sep|> k4 k5<|action_sep|> k6<|action_sep|> k7<|action_sep|> k8<|action_sep|> k9 k10<|action_end|>\n\n- When reasoning is necessary in Adaptive Thinking mode:\n<|thought_start|>reasoning text<|thought_end|><|action_start|>dx dy wheel<|action_sep|> k1 k2 k3<|action_sep|> k4 k5<|action_sep|> k6<|action_sep|> k7<|action_sep|> k8<|action_sep|> k9 k10<|action_end|>\n\n**Instructions**\n1. Always output keyboard and mouse actions inside <|action_start|> and <|action_end|>.\n2. In Adaptive Thinking mode, output reasoning only when necessary, inside <|thought_start|> and <|thought_end|>.\n3. Mouse movement: first specify the relative displacement dx, dy and the scroll amount wheel.\n- dx>0 moves the mouse right; dx<0 moves it left.\n- dy>0 moves the mouse down; dy<0 moves it up.\n- wheel>0 scrolls up; wheel<0 scrolls down.\n4. Key sequence: after the mouse movement, provide exactly 6 groups of keys, each covering 33 ms.\n- Separate multiple keys within a group with spaces.\n- Separate groups with <|action_sep|>.\n- If a group has no keys, leave it empty but retain <|action_sep|>.\n5. Use key names exactly as listed under \"Valid key names\" below.\n6. Output only a single string in the required format, with no line breaks, explanations, or quotation marks.\n\n**Valid key names**\n- Mouse buttons: LB RB MB\n- Number keys: Zero One Two Three Four Five Six Seven Eight Nine\n- Letter keys: A B C D E F G H I J K L M N O P Q R S T U V W X Y Z\n- Function keys: F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12\n- Control keys: Caps Esc Alt Ctrl Shift RAlt RCtrl RShift Space Tab Backspace Enter\n- Screenshot key: PrintScreen\n- Editing keys: Insert Delete\n- Navigation keys: Home End PageUp PageDown Left Up Right Down\n- Symbol keys: ; = , - . / ` [ \\ ] '\n\n**Key constraints**\n- Alt, Ctrl, and Shift mean the left Alt, Ctrl, and Shift keys; RAlt, RCtrl, and RShift mean their right-side counterparts.\n- Use English names for number keys: output One for 1 and Two for 2; do not output literal 1/2/3/4 as key names.\n- Use LB/RB/MB for the left, right, and middle mouse buttons respectively; do not output LMB/RMB/MMB.\n- Do not output any key name outside the valid key list.\n\n**Current environment**\nUbuntu Linux Desktop (1280x720 view of 1920x1080 screen)\n\n**Basic desktop controls**\n- Move the visible cursor with relative dx, dy to hover over buttons, menus, tabs, or text fields.\n- Left click: press LB for 1-2 slices; double-click: LB, empty slice, LB; right click: RB.\n- Scroll: wheel>0 up, wheel<0 down.\n- Typing & shortcuts: press letter/number/symbol keys or hold Ctrl/Shift/Alt with another key (e.g. Ctrl S to save, Ctrl L for browser address bar, Enter to confirm).\n\n**Operating mode**\nAdaptive Thinking\n\n**Overall objective**\n<instruction>\n";
+const TRAINED_MOTOR_PROMPT_SLOT = "<instruction>";
+
 // Static index-0 turn: NEVER interpolate mutable objectives/directives here so KV-cache
 // prefix reuse stays 100% intact across dynamic goal updates until intentional rollover.
 const MOTOR_STATIC_INTRO = {
@@ -287,7 +296,7 @@ function validateActAckPure(
   sliceLen: number,
   requestedFreshInput: boolean,
   wasHolding: boolean,
-  anyHoldsLb: boolean,
+  continuesHold: boolean,
   activeLmbHoldId: number | null,
   maxLmbHoldIdSeen: number,
   lastWatchdogReleaseCount: number
@@ -357,7 +366,7 @@ function validateActAckPure(
     hasHoldId &&
       !badHoldIdType &&
       wasHolding &&
-      anyHoldsLb &&
+      continuesHold &&
       activeLmbHoldId !== null &&
       (rawHoldId as number) !== activeLmbHoldId
   );
@@ -376,7 +385,7 @@ function validateActAckPure(
     hasWdCnt &&
       !badWdCntType &&
       wasHolding &&
-      anyHoldsLb &&
+      continuesHold &&
       lastWatchdogReleaseCount >= 0 &&
       (rawWdCnt as number) > lastWatchdogReleaseCount
   );
@@ -519,6 +528,46 @@ function slicesHoldButton(slices: ActSlice[], button: string): boolean {
   return false;
 }
 
+// True when LMB is held from the first slice in one unbroken run, i.e. the chunk
+// continues the stroke that was held at the end of the previous chunk. Only then
+// must the desktop agent report the same physical hold. A chunk that starts
+// released, or releases and presses again (a click or double-click that follows a
+// click), legitimately gets a new hold id and is not a broken drag.
+function continuesLmbHold(slices: ActSlice[]): boolean {
+  if (slices.length === 0 || !slices[0].keys.includes("LMB")) return false;
+  let released = false;
+  for (const sl of slices) {
+    if (!sl.keys.includes("LMB")) released = true;
+    else if (released) return false;
+  }
+  return true;
+}
+
+// The motor often places a click on the last slice of a chunk, which leaves the
+// button physically down until the next chunk arrives. The coordinator treats a
+// button held across a chunk boundary as a stroke in progress: it keeps the motor
+// lease and withholds planner observations until the button is released. A motor
+// that clicks once per chunk would therefore never release the lease, and the
+// planner would never get to see the result or say the task is done.
+//
+// A click is "LB for 1-2 slices" (see the motor prompt). When a chunk is not
+// continuing a held stroke and presses LB in at most two slices ending on the
+// last one, shift those presses one slice earlier so the click completes inside
+// the chunk. Drags (3+ LB slices, or a hold continuing from the previous chunk)
+// are left untouched.
+export function finishClicksInChunk(slices: ActSlice[], continuingHold: boolean): ActSlice[] {
+  const n = slices.length;
+  if (continuingHold || n < 2) return slices;
+  const holds = slices.map(sl => sl.keys.includes("LMB"));
+  const count = holds.filter(Boolean).length;
+  if (count === 0 || count > 2 || !holds[n - 1] || holds[0]) return slices;
+  return slices.map((sl, i) => {
+    const keys = sl.keys.filter(k => k !== "LMB");
+    if (i + 1 < n && holds[i + 1]) keys.push("LMB");
+    return { ...sl, keys };
+  });
+}
+
 function estimateBase64Bytes(dataUrl: string): number {
   const comma = dataUrl.indexOf(",");
   const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
@@ -526,6 +575,50 @@ function estimateBase64Bytes(dataUrl: string): number {
   if (b64.endsWith("==")) pad = 2;
   else if (b64.endsWith("=")) pad = 1;
   return Math.max(0, Math.floor((b64.length * 3) / 4) - pad);
+}
+
+function squashText(text: string, limit: number): string {
+  return String(text || "")
+    .split(/\s+/)
+    .filter(Boolean)
+    .join(" ")
+    .slice(0, limit);
+}
+
+// Per-step guidance for the motor in the format it was evaluated with:
+//   Next step: <imperative> | Target location: (X% from left, Y% from top) | Until: <condition>
+// Returns "" when there is nothing beyond the objective itself, in which case the
+// motor gets the frame alone, as in training.
+function formatMotorHint(
+  ctl: {
+    directive?: string;
+    point?: [number, number] | null;
+    dragTo?: [number, number] | null;
+    until?: string;
+  },
+  objective: string,
+  coaching: string[]
+): string {
+  const pct = (v: number) => Math.round(Number(v) * 100);
+  const parts: string[] = [];
+  const directive = squashText(ctl.directive || "", 220).replace(/LMB/g, "LB");
+  if (directive && directive !== squashText(objective, 220)) {
+    parts.push(`Next step: ${directive}`);
+  }
+  if (Array.isArray(ctl.point) && ctl.point.length === 2) {
+    parts.push(`Target location: (${pct(ctl.point[0])}% from left, ${pct(ctl.point[1])}% from top)`);
+  }
+  if (Array.isArray(ctl.dragTo) && ctl.dragTo.length === 2) {
+    parts.push(`Drag to: (${pct(ctl.dragTo[0])}% from left, ${pct(ctl.dragTo[1])}% from top)`);
+  }
+  const notes = coaching
+    .slice(-2)
+    .map(n => squashText(n, 80))
+    .filter(Boolean);
+  if (notes.length > 0) parts.push(`User coaching: ${notes.join("; ")}`);
+  const until = squashText(ctl.until || "", 120).replace(/LMB/g, "LB");
+  if (until) parts.push(`Until: ${until}`);
+  return parts.join(" | ");
 }
 
 function formatPoint(pt: [number, number] | null | undefined): string {
@@ -670,6 +763,11 @@ export function FastMotor({
     "lastCursorNormRef"
   );
   const [sashInitializedRef, setSashInitializedRef] = useRef(false, "sashInitializedRef");
+  const [sashObjectiveRef, setSashObjectiveRef] = useRef<string | null>(null, "sashObjectiveRef");
+  // Which planner directive the step hint belongs to, and whether the motor has already
+  // pressed a key or button under it (see the SASH request below).
+  const [hintDirectiveRef, setHintDirectiveRef] = useRef("", "hintDirectiveRef");
+  const [hintSpentRef, setHintSpentRef] = useRef(false, "hintSpentRef");
   const [leaseRef, setLeaseRef] = useRef(false, "lease");
   const [leaseGenRef, setLeaseGenRef] = useRef(0, "leaseGenRef");
   const [stepCount, setStepCount] = useState(0, "stepCount");
@@ -1482,7 +1580,7 @@ export function FastMotor({
       return `error: invalid_action: ${validated.error}`;
     }
 
-    const slices = validated.slices;
+    const slices = finishClicksInChunk(validated.slices, leaseRef());
     // Audit #91A P0: Re-verify strict transition & generation fence immediately before
     // acquiring lease or sending POST /act so zero old-gen `/act` can fire mid-transition.
     const actGen = Math.max(controlRef().gen, vmFloorGenRef());
@@ -1499,7 +1597,14 @@ export function FastMotor({
     const anyHoldsLb = slicesHoldButton(slices, "LMB");
     const lastSliceHoldsLb = slices.length > 0 && slices[slices.length - 1].keys.includes("LMB");
     const wasHolding = leaseRef();
-    const acquiredForThisAct = anyHoldsLb && !wasHolding;
+    // Only a stroke takes the motor lease: a press that is still down when the chunk
+    // ends, or one held for three or more slices. A click that completes inside the
+    // chunk does not. Taking the lease for every click advanced the control
+    // generation on each one, so a motor clicking a few times per second fenced
+    // every planner reply as stale and the planner could never say "done".
+    const lbSliceCount = slices.filter(sl => sl.keys.includes("LMB")).length;
+    const takesLease = lastSliceHoldsLb || lbSliceCount >= 3;
+    const acquiredForThisAct = takesLease && !wasHolding;
 
     if (acquiredForThisAct) {
       setLeaseRef(true);
@@ -1584,7 +1689,7 @@ export function FastMotor({
       slices.length,
       requestedFreshInput,
       wasHolding,
-      anyHoldsLb,
+      continuesLmbHold(slices),
       activeLmbHoldIdRef(),
       maxLmbHoldIdSeenRef(),
       lastWatchdogReleaseCountRef()
@@ -1782,6 +1887,9 @@ export function FastMotor({
       slices,
       cursor_norm: actCursorNorm,
       moved: dx !== 0 || dy !== 0 || wheel !== 0 || anyHoldsLb,
+      // True when the chunk moved, scrolled or pressed anything. An idle chunk
+      // (0 0 0 with empty slices) leaves the screen as the planner last saw it.
+      had_input: dx !== 0 || dy !== 0 || wheel !== 0 || slices.some(sl => sl.keys.length > 0),
     });
     return "ok";
   }
@@ -1973,17 +2081,49 @@ export function FastMotor({
       if (fetchSash) {
         // Optional SASH `/v1/chat/completions` backend with live 4-Patch Cursor-Anchored Fovea!
         setInFlightTick({ tick_seq: tickSeq, frame_bytes: frameBytes, gen: startGen, signal: c.signal });
-        const sashMsgs: Record<string, unknown>[] = [];
-        if (!sashInitializedRef()) {
-          sashMsgs.push({ role: "system", content: LUMINE2_SYSTEM_PROMPT });
+        // Send the system message with every request. The SASH server keeps the
+        // episode in its KV cache and matches each request against that cached
+        // prefix: a request without the system message is treated as a new
+        // conversation with no system prompt, and the motor then fails to
+        // produce a valid action (HTTP 500 on every call after the first).
+        //
+        // The objective lives in the system prompt, as in training, so a new objective
+        // is a new episode for the motor server: reset it before the first request.
+        // This includes the very first objective. The server may still hold an episode
+        // from an earlier client, and it refuses action-only requests (HTTP 409) while
+        // that cached history contains anything else.
+        const sashObjective = squashText(objText, 2000);
+        if (sashObjectiveRef() !== sashObjective) {
+          try {
+            await fetchSash("/reset", { method: "POST", signal: c.signal });
+          } catch (_resetErr) {
+            // Best effort: a failed reset shows up as a failed request just below.
+          }
+          setSashObjectiveRef(sashObjective);
         }
-        sashMsgs.push({
-          role: "user",
-          content: [
-            { type: "image_url", image_url: { url: frameDataUrl } },
-            { type: "text", text: parts.join(" | ") },
-          ],
-        });
+        const sashUserContent: Record<string, unknown>[] = [
+          { type: "image_url", image_url: { url: frameDataUrl } },
+        ];
+        // A planner directive describes the next step. Once the motor has pressed a key or
+        // button under it, that step has been taken; sending the same "click X" with every
+        // following frame makes the motor click again on each tick (a checkbox was toggled
+        // nine times this way). So the step text is dropped after the first press, and the
+        // motor judges the result against the objective until the planner, which is about
+        // to see the new screen, issues its next directive.
+        const directiveKey = `${liveCtl.directive || ""}|${formatPoint(liveCtl.point)}|${formatPoint(liveCtl.dragTo)}`;
+        if (hintDirectiveRef() !== directiveKey) {
+          setHintDirectiveRef(directiveKey);
+          setHintSpentRef(false);
+        }
+        const sashHint = hintSpentRef() ? "" : formatMotorHint(liveCtl, objText, liveCoach);
+        if (sashHint) sashUserContent.push({ type: "text", text: sashHint });
+        const sashMsgs: Record<string, unknown>[] = [
+          {
+            role: "system",
+            content: TRAINED_MOTOR_SYSTEM_PROMPT.replace(TRAINED_MOTOR_PROMPT_SLOT, sashObjective),
+          },
+          { role: "user", content: sashUserContent },
+        ];
         const sashBody: Record<string, unknown> = {
           messages: sashMsgs,
           max_tokens: 64,
@@ -2026,12 +2166,15 @@ export function FastMotor({
               });
             }
           } else {
-            await action({
+            const actResult = await action({
               dx: parsedAct.dx,
               dy: parsedAct.dy,
               wheel: parsedAct.wheel,
               keys: parsedAct.keys,
             });
+            if (actResult === "ok" && parsedAct.keys.some(ks => ks.length > 0)) {
+              setHintSpentRef(true);
+            }
           }
         }
       } else {

@@ -37,6 +37,10 @@ function buildCoordinatorVmHeaders(): Record<string, string> | undefined {
   return envTok ? { "X-Skydive-Token": envTok } : undefined;
 }
 
+// While the screen is unchanged, wait this many motor steps for the planner to answer a
+// periodic observation before issuing another one (about two to three seconds).
+const PERIODIC_OBS_MIN_STEPS = 6;
+
 export interface OpenSkydiveProps {
   root_objective?: string;
   keyframe_every?: number;
@@ -154,6 +158,13 @@ export default function Main({
   const [lastIntentSeqRef, setLastIntentSeqRef] = useRef(0, "lastIntentSeqRef");
   const [outstandingIntentSeqRef, setOutstandingIntentSeqRef] = useRef(0, "outstandingIntentSeqRef");
   const [latestNonTutorObsSeqRef, setLatestNonTutorObsSeqRef] = useRef(0, "latestNonTutorObsSeqRef");
+  // Back-pressure for periodic planner looks (see pushSlowBrainObservation).
+  const [motorStepCountRef, setMotorStepCountRef] = useRef(0, "motorStepCountRef");
+  const [lastPeriodicObsRef, setLastPeriodicObsRef] = useRef<{
+    step: number;
+    epoch: number;
+    gen: number;
+  } | null>(null, "lastPeriodicObsRef");
   const [issuedObsBySeqRef, setIssuedObsBySeqRef] = useRef<
     Record<
       number,
@@ -691,6 +702,27 @@ export default function Main({
         `obs_stale_or_missing:${trigger}:gen=${gen}:fgen=${effectiveFrameGen}:prov=${String(effectiveProvenance ?? "none")}`,
       ]);
       return;
+    }
+    // Back-pressure for periodic looks. Every observation supersedes the one before it,
+    // and the planner needs several motor ticks to answer. Pushing a stall or keyframe
+    // frame on every tick therefore fenced each reply as "superseded" the moment it
+    // arrived, so an idle motor could never be told it was done. While nothing has
+    // changed (same action epoch, same control generation), issue at most one periodic
+    // observation per PERIODIC_OBS_MIN_STEPS motor steps and let the planner answer it.
+    // Counted in motor steps, not wall time, so replay stays deterministic.
+    if (trigger === "stall" || trigger === "keyframe") {
+      const last = lastPeriodicObsRef();
+      const step = motorStepCountRef();
+      if (
+        last !== null &&
+        last.epoch === actionEpochRef() &&
+        last.gen === gen &&
+        step - last.step < PERIODIC_OBS_MIN_STEPS
+      ) {
+        setSuppressedObs(n => n + 1);
+        return;
+      }
+      setLastPeriodicObsRef({ step, epoch: actionEpochRef(), gen });
     }
     const nextSeq = obsSeqRef() + 1;
     setObsSeqRef(nextSeq);
@@ -2475,6 +2507,37 @@ export default function Main({
                 ...xs,
                 `fenced:stale_action_epoch:${dSeq}:ep=${dActionEpoch}!=${curActionEpoch}`,
               ]);
+              // Liveness. The verdict above stays rejected: the motor acted after the
+              // planner looked, so "done" was judged on an old screen. But a motor that
+              // acts every tick would make every "done" late and never stop. Hand the
+              // planner's own directive (it says to hold still) to the motor without
+              // changing mode. Idle steps do not advance the action epoch, so once the
+              // motor settles the planner's next look can confirm completion properly.
+              if (validated.directive && modeRef() === "ACT" && !pausedRef()) {
+                setActiveDirective(validated.directive);
+                setActivePoint(null);
+                setActiveDragTo(null);
+                setActivePath(null);
+                setActiveUntil("");
+                setEventOrder(xs => [...xs, `settle_requested:${dSeq}`]);
+                harness.send(
+                  "root/motor",
+                  {
+                    obs_seq: dSeq,
+                    gen: curGen,
+                    root_objective: rootObjectiveRef(),
+                    directive: validated.directive,
+                    point: null,
+                    drag_to: null,
+                    path: null,
+                    until: "",
+                    complete: false,
+                    mode: "ACT",
+                    paused: false,
+                  },
+                  { event: "motor_directive" }
+                );
+              }
               return;
             }
 
@@ -2662,7 +2725,11 @@ export default function Main({
           }}
           onStepDone={(info: Record<string, unknown>) => {
             setMotorSteps(n => n + 1);
-            bumpActionEpoch();
+            setMotorStepCountRef(n => n + 1);
+            // The action epoch binds a planner verdict to the screen it was judged on.
+            // An idle step changes nothing on screen, so it must not make a pending
+            // "done" stale; only steps that moved, scrolled or pressed something do.
+            if (info.had_input !== false) bumpActionEpoch();
             if (
               Array.isArray(info.cursor_norm) &&
               info.cursor_norm.length === 2 &&

@@ -33,6 +33,14 @@ try:
 except Exception:
     pass
 
+# python-xlib refuses to connect when no Xauthority file exists, even to servers
+# that need no cookie (virtual displays, containers). Use an empty one then.
+if not os.path.exists(os.environ.get("XAUTHORITY") or os.path.expanduser("~/.Xauthority")):
+    import tempfile as _tempfile
+    _fd, _empty_xauth = _tempfile.mkstemp(prefix="openskydive-xauth-")
+    os.close(_fd)
+    os.environ["XAUTHORITY"] = _empty_xauth
+
 try:
     from Xlib import X as _X, display as _xdisplay
 except Exception:
@@ -44,12 +52,17 @@ try:
 except Exception:
     ImageGrab = None
 
+_PYAUTOGUI_IMPORT_ERROR: Optional[BaseException] = None
 try:
     import pyautogui
     pyautogui.PAUSE = 0
     pyautogui.FAILSAFE = False
-except Exception:
+except (Exception, SystemExit) as _exc:
+    # PyAutoGUI exits the interpreter (SystemExit) when Tk is missing on Linux,
+    # and raises when no X display is reachable. Keep going so --self-test and
+    # --dry-run work, and report the real cause in main() otherwise.
     pyautogui = None
+    _PYAUTOGUI_IMPORT_ERROR = _exc
 
 try:
     from flask import Flask, Response, jsonify, request
@@ -3961,6 +3974,16 @@ def _run_self_tests() -> None:
         rt.stop()
 
 
+def _old_xlib_version() -> Optional[Tuple[int, ...]]:
+    """Return the Xlib version if it is the obsolete pre-0.30 fork, else None."""
+    try:
+        import Xlib
+        version = tuple(int(v) for v in Xlib.__version__[:2])
+    except Exception:
+        return None
+    return version if version < (0, 30) else None
+
+
 def main() -> None:
     # Clear inherited Werkzeug env vars when launched as a child of OSWorld's Flask server!
     for _wk in ("WERKZEUG_SERVER_FD", "WERKZEUG_RUN_MAIN"):
@@ -3978,6 +4001,29 @@ def main() -> None:
     if args.self_test:
         _run_self_tests()
         return
+    if pyautogui is None and not args.dry_run:
+        print(
+            "ERROR: the input backend (PyAutoGUI) could not be loaded: "
+            f"{_PYAUTOGUI_IMPORT_ERROR}\n"
+            "The desktop agent needs an X11 session (DISPLAY) and Python with Tk. On Debian/Ubuntu:\n"
+            "  sudo apt install python3-tk\n"
+            "then start the agent again from a terminal inside the desktop session.",
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
+    if Flask is None:
+        print("ERROR: Flask is required: pip install flask", file=sys.stderr)
+        raise SystemExit(2)
+    _xlib_version = _old_xlib_version()
+    if _xlib_version is not None and not args.dry_run:
+        print(
+            f"ERROR: an obsolete Xlib module ({'.'.join(map(str, _xlib_version))}) is installed. PyAutoGUI pulls in\n"
+            "the old 'python3-xlib' package, which replaces python-xlib and makes screen capture\n"
+            "about 30x slower (too slow for real-time control). Fix it with:\n"
+            "  pip install --force-reinstall python-xlib",
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
     rt = FastDesktopRuntime(
         out_w=args.out_w,
         out_h=args.out_h,

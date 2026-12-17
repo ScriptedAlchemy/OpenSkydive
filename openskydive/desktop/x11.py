@@ -11,12 +11,21 @@ from PIL import Image
 from .base import Desktop, DesktopError
 
 try:
+    import Xlib
     from Xlib import X, XK, display
     from Xlib.ext import xtest
 except ImportError as exc:  # pragma: no cover - import guard
     raise DesktopError(
         "python-xlib is required for the X11 adapter: pip install python-xlib"
     ) from exc
+
+if tuple(Xlib.__version__[:2]) < (0, 30):  # pragma: no cover - environment guard
+    # The obsolete 'python3-xlib' package (a dependency of PyAutoGUI) installs
+    # the same module name and captures a 1080p screen about 30x slower.
+    raise DesktopError(
+        "an obsolete Xlib module is installed (the old 'python3-xlib' package has "
+        "replaced python-xlib). Fix it with: pip install --force-reinstall python-xlib"
+    )
 
 _KEYSYMS: Dict[str, str] = {
     **{c: c for c in "abcdefghijklmnopqrstuvwxyz0123456789"},

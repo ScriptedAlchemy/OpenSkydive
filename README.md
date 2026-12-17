@@ -35,9 +35,15 @@ There are two pieces to run:
 | Piece | What it is | Where it runs |
 |---|---|---|
 | **Motor server** | Serves the model over HTTP (`server/`) | A Linux machine with an NVIDIA GPU |
-| **Harness** | The `openskydive` CLI: captures the screen, calls the motor, injects input | The desktop you want controlled (Linux X11, or macOS experimentally) |
+| **Harness** | Captures the screen, calls the motor, injects input | The desktop you want controlled |
 
-They can be the same machine or two machines.
+They can be the same machine or two machines. The harness comes in two forms:
+
+- **`openskydive` CLI** (this page): the motor alone. One command, one goal, no other models.
+  The quickest way to see the model work.
+- **The full runtime** ([`affordance/`](affordance/)): the motor plus a planner model that watches
+  and decides when a goal is met, plus a voice lane, so you can speak goals and say "stop". This is
+  what the demos use. See [Talk to it](#talk-to-it-the-full-runtime).
 
 ## Requirements
 
@@ -154,6 +160,32 @@ Useful flags (`openskydive run --help` lists all of them):
 Each run writes `openskydive-runs/<timestamp>/trace.jsonl` with every decision
 and the model's raw output. Attach it when you report a problem.
 
+## Talk to it: the full runtime
+
+With the motor server running, the three-model runtime adds a planner and local speech
+recognition on top. On an X11 desktop:
+
+```bash
+cd affordance
+export AFFORDANCE_HOME=/path/to/affordance     # see affordance/README.md for the one-time setup
+./start.sh                                     # starts everything, then holds still
+```
+
+and in a second terminal:
+
+```bash
+python3 talk.py            # type goals; "stop" freezes it
+python3 talk.py --mic      # or speak them (push-to-talk)
+```
+
+Say or type "click the save button": the planner directs the motor, the motor clicks, the planner
+confirms and the runtime goes quiet, typically within about three seconds. "Stop" freezes it in
+about a fifth of a second. Speech is transcribed on your machine.
+
+It needs more than the CLI does: a build of [Affordance](https://github.com/approximatelabs/affordance)
+and a planner model server (DeepSeek-V4.1-Flash on SGLang). [affordance/README.md](affordance/README.md)
+walks through it.
+
 ## Ways to try it
 
 **Same machine.** A Linux workstation with a supported GPU and an X11 desktop:
@@ -178,10 +210,7 @@ watch over VNC; nothing the model does there can reach your own session.
 **On macOS (experimental).** See [docs/MACOS.md](docs/MACOS.md) for the two
 permissions you need to grant and the current caveats.
 
-**The full three-model runtime (advanced).** The demos on the site use a larger
-setup: the motor, a slower planner model that watches and redirects it, and a
-voice lane so you can talk to it and say "stop". That runtime lives in
-[`affordance/`](affordance/) and has its own README.
+**With voice and a planner.** See [Talk to it](#talk-to-it-the-full-runtime) above.
 
 ## Safety
 
@@ -227,7 +256,7 @@ These come from the model's own evaluation (details and numbers are in the
 ```
 openskydive/     The harness: CLI, control loop, action parser, desktop adapters
 server/          Motor server setup: pinned upstream + OpenSkydive patch + launcher
-affordance/      The three-model runtime (motor + planner + voice), advanced
+affordance/      The full runtime: motor + planner + voice, with start.sh and talk.py
 tools/           click_target.py practice window
 docs/            Protocol reference, sandbox and macOS notes
 tests/           Unit tests (no GPU needed): pip install -e ".[dev]" && pytest
