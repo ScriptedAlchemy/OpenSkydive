@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import os
-from typing import Dict, Tuple
+import tempfile
+from typing import Dict, Optional, Tuple
 
 from PIL import Image
 
@@ -34,19 +35,38 @@ _KEYSYMS: Dict[str, str] = {
 _BUTTONS = {"LMB": 1, "MMB": 2, "RMB": 3}
 
 
+def _ensure_xauthority() -> Optional[str]:
+    """Work around python-xlib failing when no Xauthority file exists.
+
+    python-xlib reads the Xauthority file unconditionally and raises if it is
+    missing, even for servers that need no cookie (virtual displays, containers,
+    some desktop sessions). Pointing XAUTHORITY at an empty file makes it
+    connect without a cookie instead. Returns the temp file to delete, if any.
+    """
+    path = os.environ.get("XAUTHORITY") or os.path.expanduser("~/.Xauthority")
+    if os.path.exists(path):
+        return None
+    fd, tmp = tempfile.mkstemp(prefix="openskydive-xauth-")
+    os.close(fd)
+    os.environ["XAUTHORITY"] = tmp
+    return tmp
+
+
 class X11Desktop(Desktop):
     name = "x11"
 
-    def __init__(self, display_name: str | None = None) -> None:
+    def __init__(self, display_name: Optional[str] = None) -> None:
         display_name = display_name or os.environ.get("DISPLAY")
         if not display_name:
             raise DesktopError(
                 "DISPLAY is not set. Run inside an X11 session, or pass --display "
                 "(for example --display :99 for an Xvfb sandbox)."
             )
+        self._tmp_xauth = _ensure_xauthority()
         try:
             self._dpy = display.Display(display_name)
         except Exception as exc:
+            self._drop_tmp_xauth()
             raise DesktopError(f"cannot open X display {display_name!r}: {exc}") from exc
         if not self._dpy.query_extension("XTEST"):
             raise DesktopError("the X server does not support the XTEST extension")
@@ -95,8 +115,19 @@ class X11Desktop(Desktop):
             xtest.fake_input(self._dpy, X.ButtonRelease, btn)
         self._dpy.sync()
 
+    def _drop_tmp_xauth(self) -> None:
+        if self._tmp_xauth:
+            if os.environ.get("XAUTHORITY") == self._tmp_xauth:
+                del os.environ["XAUTHORITY"]
+            try:
+                os.unlink(self._tmp_xauth)
+            except OSError:
+                pass
+            self._tmp_xauth = None
+
     def close(self) -> None:
         try:
             self._dpy.close()
         except Exception:
             pass
+        self._drop_tmp_xauth()
