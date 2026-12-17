@@ -2024,9 +2024,14 @@ export function FastMotor({
       });
 
       // Bounded sliding window with intentional rollover well below 32,768 tokens.
+      // The rollover bounds the context this app keeps for a token-level (SGLang) motor
+      // binding. The SASH motor server keeps and bounds the episode itself, so there is
+      // nothing here to roll over, and resetting it every few steps erased the motor's
+      // memory of what it had just done: it would repeat a finished click after each
+      // reset. (Measured: 90 steps without a reset, flat latency, one click.)
       const turnCap = Math.max(1, Number(maxMotorTurns) || 12);
       let rolloverBanner = "";
-      if (windowTurnsRef() >= turnCap) {
+      if (!fetchSash && windowTurnsRef() >= turnCap) {
         const cleared = windowTurnsRef();
         const nextRoll = rolloverCountRef() + 1;
         setRolloverCountRef(nextRoll);
