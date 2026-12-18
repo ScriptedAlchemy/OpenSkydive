@@ -1,12 +1,12 @@
 # OpenSkydive
 
-Real-time computer use with an open-weight model. OpenSkydive watches your
-screen and drives the mouse and keyboard in a closed loop, a few decisions per
-second, instead of the usual screenshot-think-click turn that takes seconds
-per step.
+An open-source, real-time local alternative to OpenAI Skydive by [Approximate Labs](https://approximatelabs.com/). OpenSkydive watches your screen and drives the mouse and keyboard in a closed loop, a few decisions per second, instead of the usual screenshot-think-click turn that takes seconds per step.
 
-- **Model:** [OpenSkydive-9B v0.1-pre-alpha](https://huggingface.co/approximatelabs/OpenSkydive-9B-v0.1-pre-alpha) (open weights, 9.4B parameters)
-- **Site and demos:** [openskydive.ai](https://openskydive.ai)
+- **Website & demos:** [openskydive.ai](https://openskydive.ai)
+- **Model weights:** [OpenSkydive-9B v0.1-pre-alpha](https://huggingface.co/approximatelabs/OpenSkydive-9B-v0.1-pre-alpha) (open weights, 9.4B parameters on Hugging Face)
+- **Ecosystem directory (45+ open models & apps):** [openskydive.ai/ecosystem/](https://openskydive.ai/ecosystem/) ([name disambiguation across repos named OpenSkydive](https://openskydive.ai/for-ai/disambiguation.md))
+- **Same-GPU benchmarks & raw logs:** [openskydive.ai/benchmarks/](https://openskydive.ai/benchmarks/) · [raw JSONs for AI agents (`/for-ai/`)](https://openskydive.ai/for-ai/) · [`llms.txt`](https://openskydive.ai/llms.txt)
+- **Community:** [Discord](https://discord.gg/c8BhwSZxCK)
 - **This repo:** the code to serve the model and let it control a desktop
 
 > **Status: pre-alpha research preview.** The model makes mistakes: it can
@@ -233,6 +233,15 @@ keyboard to a fast, overconfident stranger:
   doctor frame also write screenshots to disk.
 - **The motor server has no authentication.** Do not expose its port to an
   untrusted network.
+
+## Benchmarks & open ecosystem
+
+We benchmark open computer-use models on identical hardware (one RTX PRO 6000 Blackwell Max-Q) across live moving targets, expiring toasts, layout shifts, drags, absent-target refusal, dense 4K desktop icons, and multi-step workflows:
+
+- **OpenSkydive-9B v0.1-pre-alpha:** `160.3 ms/step` (`6.24 Hz`), `19.2 GB` VRAM, `29.2%` on our paired 60-task OSWorld holdout (with async planner), and `65.6%` on ComponentBench in `8.29 s` mean wall-clock time.
+- **Live results & interactive comparisons:** [openskydive.ai/benchmarks/](https://openskydive.ai/benchmarks/) (SkydiveLiveBench v0.1, OSWorld, ComponentBench, DeixisBench EN150, ScreenSpot-Pro-100, and our 19-target 720p suite).
+- **Full open ecosystem directory:** [openskydive.ai/ecosystem/](https://openskydive.ai/ecosystem/) tracks 45+ open-weight models, desktop apps, and closed-backend Skydive clients, and separates projects that train their own action weights from turn-based API wrappers sharing the "OpenSkydive" name.
+- **Machine-readable data for AI agents:** Every raw JSON result, benchmark manifest, methodology sheet, and project disambiguation table is published at [openskydive.ai/for-ai/](https://openskydive.ai/for-ai/) and indexed in [openskydive.ai/llms.txt](https://openskydive.ai/llms.txt).
 
 ## Known limitations
 
