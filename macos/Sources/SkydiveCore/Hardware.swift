@@ -81,7 +81,7 @@ public enum ModelCatalog {
                 parameters: "9.4B",
                 downloadSize: "19 GB",
                 summary: "Real-time desktop motor model: sees the screen, moves the mouse and types. Open weights.",
-                cardURL: URL(string: "https://huggingface.co/approximatelabs/OpenSkydive-9B-v0.1-pre-alpha")!,
+                cardURL: URL(string: "https://huggingface.co/approximatelabs/OpenSkydive-9B-preview")!,
                 runtimes: [
                     RuntimeOption(
                         id: "remote-gpu",

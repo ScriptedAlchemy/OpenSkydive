@@ -8,7 +8,7 @@
 #   3. runs the upstream installer (build tools, CUDA 13.0, Python 3.13, deps).
 #
 # Usage:
-#   bash server/setup.sh --model-path /path/to/OpenSkydive-9B-v0.1-pre-alpha
+#   bash server/setup.sh --model-path /path/to/OpenSkydive-9B-preview
 #
 # Options:
 #   --model-path DIR   Local checkpoint directory (must contain config.json).
@@ -59,11 +59,11 @@ else
 fi
 
 if ((RUN_INSTALL)); then
-    [[ -n "$MODEL_DIR" ]] || fail 'Pass --model-path /path/to/OpenSkydive-9B-v0.1-pre-alpha (or use --no-install)'
+    [[ -n "$MODEL_DIR" ]] || fail 'Pass --model-path /path/to/OpenSkydive-9B-preview (or use --no-install)'
     [[ -f "$MODEL_DIR/config.json" ]] || fail "No config.json in '$MODEL_DIR'. Download the checkpoint first (see README)."
     printf '[setup] Running the upstream installer (may ask for sudo to install build tools / CUDA 13.0)\n'
     bash "$SASH_ROOT/server/install.sh" --model-path "$MODEL_DIR"
 fi
 
 printf '\n[setup] Done. Start the motor with:\n  MODEL_PATH=%s bash %s/launch_motor.sh\n' \
-    "${MODEL_DIR:-/path/to/OpenSkydive-9B-v0.1-pre-alpha}" "$HERE"
+    "${MODEL_DIR:-/path/to/OpenSkydive-9B-preview}" "$HERE"

@@ -32,7 +32,7 @@ dev = ["pytest>=8"]
 [project.urls]
 Homepage = "https://openskydive.ai"
 Repository = "https://github.com/approximatelabs/OpenSkydive"
-Model = "https://huggingface.co/approximatelabs/OpenSkydive-9B-v0.1-pre-alpha"
+Model = "https://huggingface.co/approximatelabs/OpenSkydive-9B-preview"
 
 [project.scripts]
 openskydive = "openskydive.cli:main"

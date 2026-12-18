@@ -3,7 +3,7 @@
 An open-source, real-time local alternative to OpenAI Skydive by [Approximate Labs](https://approximatelabs.com/). OpenSkydive watches your screen and drives the mouse and keyboard in a closed loop, a few decisions per second, instead of the usual screenshot-think-click turn that takes seconds per step.
 
 - **Website & demos:** [openskydive.ai](https://openskydive.ai)
-- **Model weights:** [OpenSkydive-9B v0.1-pre-alpha](https://huggingface.co/approximatelabs/OpenSkydive-9B-v0.1-pre-alpha) (open weights, 9.4B parameters on Hugging Face)
+- **Model weights:** [OpenSkydive-9B v0.2 preview](https://huggingface.co/approximatelabs/OpenSkydive-9B-preview) (open weights, 9.4B parameters on Hugging Face)
 - **Ecosystem directory (45+ open models & apps):** [openskydive.ai/ecosystem/](https://openskydive.ai/ecosystem/) ([name disambiguation across repos named OpenSkydive](https://openskydive.ai/for-ai/disambiguation.md))
 - **Same-GPU benchmarks & raw logs:** [openskydive.ai/benchmarks/](https://openskydive.ai/benchmarks/) · [raw JSONs for AI agents (`/for-ai/`)](https://openskydive.ai/for-ai/) · [`llms.txt`](https://openskydive.ai/llms.txt)
 - **Community:** [Discord](https://discord.gg/c8BhwSZxCK)
@@ -75,8 +75,8 @@ git clone https://github.com/approximatelabs/OpenSkydive.git
 cd OpenSkydive
 
 pip install -U huggingface_hub
-hf download approximatelabs/OpenSkydive-9B-v0.1-pre-alpha \
-  --local-dir ./weights/OpenSkydive-9B-v0.1-pre-alpha \
+hf download approximatelabs/OpenSkydive-9B-preview \
+  --local-dir ./weights/OpenSkydive-9B-preview \
   --exclude "demos/*" --exclude "figures/*" --exclude "evidence/*"
 ```
 
@@ -86,8 +86,8 @@ That is about 19 GB. Checksums for every file are in the model repo's
 ### 2. Start the motor server (on the GPU machine)
 
 ```bash
-bash server/setup.sh --model-path ./weights/OpenSkydive-9B-v0.1-pre-alpha
-MODEL_PATH=./weights/OpenSkydive-9B-v0.1-pre-alpha bash server/launch_motor.sh
+bash server/setup.sh --model-path ./weights/OpenSkydive-9B-preview
+MODEL_PATH=./weights/OpenSkydive-9B-preview bash server/launch_motor.sh
 ```
 
 `setup.sh` clones the upstream serving engine at a pinned commit, applies the
@@ -238,7 +238,7 @@ keyboard to a fast, overconfident stranger:
 
 We benchmark open computer-use models on identical hardware (one RTX PRO 6000 Blackwell Max-Q) across live moving targets, expiring toasts, layout shifts, drags, absent-target refusal, dense 4K desktop icons, and multi-step workflows:
 
-- **OpenSkydive-9B v0.1-pre-alpha:** `160.3 ms/step` (`6.24 Hz`), `19.2 GB` VRAM, `29.2%` on our paired 60-task OSWorld holdout (with async planner), and `65.6%` on ComponentBench in `8.29 s` mean wall-clock time.
+- **OpenSkydive-9B v0.2 preview (`approximatelabs/OpenSkydive-9B-preview`):** `111.7 ms/step` (`9.0 Hz`) action-only / `129.6 ms/step` (`7.7 Hz`) reasoning, `40.0%` (`24/60`) on sealed live OSWorld Holdout-60 (Frontier 3-Lane; `33.3%` plain), `76.0%` (`73/96`) on ComponentBench (`5.46 s` median, `2.83x` faster than v0.1), `81.7%` CleanDrag, `92.5%` `[ANNOTATE:]` screen tutor (`0%` accidental clicks), and `98-100%` absent-target refusal.
 - **Live results & interactive comparisons:** [openskydive.ai/benchmarks/](https://openskydive.ai/benchmarks/) (SkydiveLiveBench v0.1, OSWorld, ComponentBench, DeixisBench EN150, ScreenSpot-Pro-100, and our 19-target 720p suite).
 - **Full open ecosystem directory:** [openskydive.ai/ecosystem/](https://openskydive.ai/ecosystem/) tracks 45+ open-weight models, desktop apps, and closed-backend Skydive clients, and separates projects that train their own action weights from turn-based API wrappers sharing the "OpenSkydive" name.
 - **Machine-readable data for AI agents:** Every raw JSON result, benchmark manifest, methodology sheet, and project disambiguation table is published at [openskydive.ai/for-ai/](https://openskydive.ai/for-ai/) and indexed in [openskydive.ai/llms.txt](https://openskydive.ai/llms.txt).
@@ -246,7 +246,7 @@ We benchmark open computer-use models on identical hardware (one RTX PRO 6000 Bl
 ## Known limitations
 
 These come from the model's own evaluation (details and numbers are in the
-[model card](https://huggingface.co/approximatelabs/OpenSkydive-9B-v0.1-pre-alpha)):
+[model card](https://huggingface.co/approximatelabs/OpenSkydive-9B-preview)):
 
 - **Long and diagonal drags fall short.** Drags over roughly 200 px tend to
   undershoot. Short, horizontal drags work much better.
@@ -293,7 +293,7 @@ us on [Discord](https://discord.gg/c8BhwSZxCK).
 The code in this repository is licensed under [Apache-2.0](LICENSE).
 
 The model weights are released separately under their own terms; see the
-[model card](https://huggingface.co/approximatelabs/OpenSkydive-9B-v0.1-pre-alpha).
+[model card](https://huggingface.co/approximatelabs/OpenSkydive-9B-preview).
 
 OpenSkydive-9B is built on [Lumine-2](https://huggingface.co/LumineResearch/Lumine2),
 and the motor server is the SASH engine from

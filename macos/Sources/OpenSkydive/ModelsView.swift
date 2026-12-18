@@ -143,11 +143,11 @@ struct ServerSteps: View {
     private static let serve = """
         git clone https://github.com/approximatelabs/OpenSkydive.git && cd OpenSkydive
         pip install -U huggingface_hub
-        hf download approximatelabs/OpenSkydive-9B-v0.1-pre-alpha \\
-          --local-dir ./weights/OpenSkydive-9B-v0.1-pre-alpha \\
+        hf download approximatelabs/OpenSkydive-9B-preview \\
+          --local-dir ./weights/OpenSkydive-9B-preview \\
           --exclude "demos/*" --exclude "figures/*" --exclude "evidence/*"
-        bash server/setup.sh --model-path ./weights/OpenSkydive-9B-v0.1-pre-alpha
-        MODEL_PATH=./weights/OpenSkydive-9B-v0.1-pre-alpha bash server/launch_motor.sh
+        bash server/setup.sh --model-path ./weights/OpenSkydive-9B-preview
+        MODEL_PATH=./weights/OpenSkydive-9B-preview bash server/launch_motor.sh
         """
     private static let tunnel = "ssh -N -L 19891:127.0.0.1:19891 you@gpu-machine"
 

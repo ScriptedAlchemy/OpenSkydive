@@ -102,7 +102,7 @@ cp ref/tokenizers/deepseek-ai__DeepSeek-V4.1-Flash.json \
    ref/tokenizers/deepseek-ai__DeepSeek-V4.1-Flash-1214.json
 
 # Motor tokenizer: the tokenizer.json shipped with the model weights.
-cp /path/to/OpenSkydive-9B-v0.1-pre-alpha/tokenizer.json \
+cp /path/to/OpenSkydive-9B-preview/tokenizer.json \
    ref/tokenizers/LumineResearch__Lumine2.json
 ```
 

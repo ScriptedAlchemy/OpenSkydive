@@ -3,7 +3,7 @@
 # configuration: dense K=880 visual tokens, experimental sparse router disabled.
 #
 # Usage:
-#   MODEL_PATH=/path/to/OpenSkydive-9B-v0.1-pre-alpha bash server/launch_motor.sh
+#   MODEL_PATH=/path/to/OpenSkydive-9B-preview bash server/launch_motor.sh
 #
 # Environment:
 #   MODEL_PATH            Checkpoint directory (required unless saved by setup.sh).
