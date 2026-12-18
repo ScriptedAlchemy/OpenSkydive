@@ -6,14 +6,13 @@ import json
 import math
 import signal
 import time
-import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
 from .desktop import Desktop, Executor, encode_jpeg, motor_frame
 from .motor import MotorClient, MotorError
-from .protocol import MOTOR_H, MOTOR_W, ActionParseError, parse_action, plan_chunk
+from .protocol import MOTOR_H, MOTOR_W, ActionParseError, parse_action, plan_chunk, thought_signals_done
 
 
 @dataclass
@@ -176,7 +175,7 @@ def run(
             if not completed:
                 result.reason = "aborted"
                 break
-            if cfg.stop_on_done and action.is_noop and _DONE_RE.search(action.thought):
+            if cfg.stop_on_done and action.is_noop and thought_signals_done(action.thought):
                 result.reason = "model_done"
                 break
             idle_run = idle_run + 1 if action.is_noop else 0
@@ -204,11 +203,6 @@ def run(
             except ValueError:
                 pass
     return result
-
-
-# The motor ends its own episodes with a thought like "... DONE" (or "... FAIL")
-# followed by idle chunks.
-_DONE_RE = re.compile(r"\b(DONE|FAIL)\b\W*$")
 
 
 def _human_moved(desktop: Desktop, executor: Executor, cfg: RunConfig) -> bool:

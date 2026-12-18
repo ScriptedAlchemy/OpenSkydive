@@ -37,10 +37,13 @@ There are two pieces to run:
 | **Motor server** | Serves the model over HTTP (`server/`) | A Linux machine with an NVIDIA GPU |
 | **Harness** | Captures the screen, calls the motor, injects input | The desktop you want controlled |
 
-They can be the same machine or two machines. The harness comes in two forms:
+They can be the same machine or two machines. The harness comes in three forms:
 
 - **`openskydive` CLI** (this page): the motor alone. One command, one goal, no other models.
   The quickest way to see the model work.
+- **The Mac app** ([`macos/`](macos/)): the motor alone, as a native app for a Mac that reaches a
+  GPU machine over the network. It walks you through the macOS permissions, shows when it is in
+  control, and hands control back when you touch the mouse or keyboard.
 - **The full runtime** ([`affordance/`](affordance/)): the motor plus a planner model that watches
   and decides when a goal is met, plus a voice lane, so you can speak goals and say "stop". This is
   what the demos use. See [Talk to it](#talk-to-it-the-full-runtime).
@@ -207,8 +210,9 @@ fast network works best.
 one. [docs/SANDBOX.md](docs/SANDBOX.md) shows a virtual X display you can
 watch over VNC; nothing the model does there can reach your own session.
 
-**On macOS (experimental).** See [docs/MACOS.md](docs/MACOS.md) for the two
-permissions you need to grant and the current caveats.
+**On a Mac.** Build the app in [`macos/`](macos/README.md) and point it at your
+GPU machine. [docs/MACOS.md](docs/MACOS.md) covers the two permissions macOS
+asks for and the current caveats, and the command line route.
 
 **With voice and a planner.** See [Talk to it](#talk-to-it-the-full-runtime) above.
 
@@ -257,6 +261,8 @@ These come from the model's own evaluation (details and numbers are in the
 openskydive/     The harness: CLI, control loop, action parser, desktop adapters
 server/          Motor server setup: pinned upstream + OpenSkydive patch + launcher
 affordance/      The full runtime: motor + planner + voice, with start.sh and talk.py
+macos/           The Mac app (Swift): ./build.sh makes OpenSkydive.app
+spec/            The contract as test vectors, shared by every implementation
 tools/           click_target.py practice window
 docs/            Protocol reference, sandbox and macOS notes
 tests/           Unit tests (no GPU needed): pip install -e ".[dev]" && pytest
@@ -264,7 +270,8 @@ tests/           Unit tests (no GPU needed): pip install -e ".[dev]" && pytest
 
 Writing your own client or serving backend? [docs/PROTOCOL.md](docs/PROTOCOL.md)
 specifies the frame format, the prompt, the action grammar and the execution
-rules that clients must follow.
+rules that clients must follow, and [spec/](spec/) has test vectors your
+implementation can run against.
 
 ## Feedback
 

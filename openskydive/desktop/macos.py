@@ -74,6 +74,10 @@ class MacDesktop(Desktop):
         self._held_buttons: set = set()
         self._last_click: Optional[Tuple[float, int, int, str]] = None
         self._click_state = 1
+        # Where we last sent the pointer. macOS applies a posted move a moment
+        # later, so reading the position back right after a move still returns
+        # the old one, and a click placed there would land short of its target.
+        self._sent_to: Optional[Tuple[int, int]] = None
         self._capture = self._pick_capture()
 
     # -- geometry -----------------------------------------------------------
@@ -145,10 +149,15 @@ class MacDesktop(Desktop):
             event = Quartz.CGEventCreateMouseEvent(
                 None, Quartz.kCGEventMouseMoved, (x, y), Quartz.kCGMouseButtonLeft)
         self._post(event)
+        self._sent_to = (x, y)
+        # Give the system a moment to apply it, so the next position read is current.
+        deadline = time.monotonic() + 0.003
+        while time.monotonic() < deadline and self.cursor_pos() != (x, y):
+            time.sleep(0.0002)
 
     def button(self, name: str, down: bool) -> None:
         button, ev_down, ev_up, _ = _BUTTON[name]
-        x, y = self.cursor_pos()
+        x, y = self._sent_to or self.cursor_pos()
         if down:
             now = time.monotonic()
             last = self._last_click

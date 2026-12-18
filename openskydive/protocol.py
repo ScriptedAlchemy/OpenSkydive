@@ -236,6 +236,16 @@ def plan_chunk(
     return _plan(split_int(sdx, move_n) + pad, split_int(sdy, move_n) + pad, "click_align")
 
 
+# The motor ends its own episodes with a thought like "... DONE" (or "... FAIL")
+# followed by idle chunks.
+_DONE_RE = re.compile(r"\b(DONE|FAIL)\b\W*$")
+
+
+def thought_signals_done(thought: str) -> bool:
+    """True when a thought marks the end of the episode ("... DONE" / "... FAIL")."""
+    return _DONE_RE.search(thought) is not None
+
+
 def format_hint(
     next_step: str,
     target: Optional[Tuple[float, float]] = None,

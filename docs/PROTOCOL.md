@@ -176,3 +176,11 @@ On a current workstation GPU a motor call takes roughly 100-170 ms. With
 capture, 132 ms of execution and settling, the reference client makes about
 three decisions per second. Report motor latency and closed-loop decision rate
 separately; they are different numbers.
+
+## Conformance
+
+[`spec/vectors/contract.json`](../spec/) holds several hundred motor replies
+with the exact parse result and per-slice plan each must produce, plus vectors
+for the prompt, the hint format and the "finished" rule. It is generated from
+the Python reference in this repository, and both the Python harness and the
+Mac app run it in their tests. If you write your own client, run it too.
