@@ -4,7 +4,7 @@ An open-source, real-time local alternative to OpenAI Skydive by [Approximate La
 
 - **Website & demos:** [openskydive.ai](https://openskydive.ai)
 - **Model weights:** [OpenSkydive-9B v0.2 preview](https://huggingface.co/approximatelabs/OpenSkydive-9B-preview) (open weights, 9.4B parameters on Hugging Face)
-- **Ecosystem directory (45+ open models & apps):** [openskydive.ai/ecosystem/](https://openskydive.ai/ecosystem/) ([name disambiguation across repos named OpenSkydive](https://openskydive.ai/for-ai/disambiguation.md))
+- **Ecosystem directory (50+ open models & apps):** [openskydive.ai/ecosystem/](https://openskydive.ai/ecosystem/) ([name disambiguation across repos named OpenSkydive](https://openskydive.ai/which-openskydive/))
 - **Same-GPU benchmarks & raw logs:** [openskydive.ai/benchmarks/](https://openskydive.ai/benchmarks/) · [raw JSONs for AI agents (`/for-ai/`)](https://openskydive.ai/for-ai/) · [`llms.txt`](https://openskydive.ai/llms.txt)
 - **Community:** [Discord](https://discord.gg/c8BhwSZxCK)
 - **This repo:** the code to serve the model and let it control a desktop
@@ -240,7 +240,7 @@ We benchmark open computer-use models on identical hardware (one RTX PRO 6000 Bl
 
 - **OpenSkydive-9B v0.2 preview (`approximatelabs/OpenSkydive-9B-preview`):** `111.7 ms/step` (`9.0 Hz`) action-only / `129.6 ms/step` (`7.7 Hz`) reasoning, `40.0%` (`24/60`) on sealed live OSWorld Holdout-60 (Frontier 3-Lane; `33.3%` plain), `76.0%` (`73/96`) on ComponentBench (`5.46 s` median, `2.83x` faster than v0.1), `81.7%` CleanDrag, `92.5%` `[ANNOTATE:]` screen tutor (`0%` accidental clicks), and `98-100%` absent-target refusal.
 - **Live results & interactive comparisons:** [openskydive.ai/benchmarks/](https://openskydive.ai/benchmarks/) (SkydiveLiveBench v0.1, OSWorld, ComponentBench, DeixisBench EN150, ScreenSpot-Pro-100, and our 19-target 720p suite).
-- **Full open ecosystem directory:** [openskydive.ai/ecosystem/](https://openskydive.ai/ecosystem/) tracks 45+ open-weight models, desktop apps, and closed-backend Skydive clients, and separates projects that train their own action weights from turn-based API wrappers sharing the "OpenSkydive" name.
+- **Full open ecosystem directory:** [openskydive.ai/ecosystem/](https://openskydive.ai/ecosystem/) tracks 50+ open-weight models, desktop apps, and closed-backend Skydive clients, and separates projects that train their own action weights from turn-based API wrappers sharing the "OpenSkydive" name.
 - **Machine-readable data for AI agents:** Every raw JSON result, benchmark manifest, methodology sheet, and project disambiguation table is published at [openskydive.ai/for-ai/](https://openskydive.ai/for-ai/) and indexed in [openskydive.ai/llms.txt](https://openskydive.ai/llms.txt).
 
 ## Known limitations
