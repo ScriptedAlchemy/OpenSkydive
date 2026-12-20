@@ -186,8 +186,8 @@ confirms and the runtime goes quiet, typically within about three seconds. "Stop
 about a fifth of a second. Speech is transcribed on your machine.
 
 It needs more than the CLI does: a build of [Affordance](https://github.com/approximatelabs/affordance)
-and a planner model server (DeepSeek-V4.1-Flash on SGLang). [affordance/README.md](affordance/README.md)
-walks through it.
+and a planner model server (DeepSeek-V4.1-Flash on SGLang or an OpenAI-compatible vision model).
+[affordance/README.md](affordance/README.md) walks through it.
 
 ## Ways to try it
 
