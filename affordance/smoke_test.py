@@ -8801,6 +8801,106 @@ def run_suite_j(
             l2_s13d.shutdown()
             ds_s13d.shutdown()
 
+        # (J13e) Periodic motor keyframes while SlowBrain is in-flight must NOT supersede it!
+        st13e = MockState()
+        st13e.vm_min_control_gen = 1
+        st13e.vm_paused = False
+        vm_s13e, vm_u13e = start_vm_server(st13e)
+        l2_s13e, l2_u13e = start_lumine_server(st13e, lumine_enc, [lumine_move])
+        ds_s13e, ds_u13e = start_deepseek_server(st13e, deepseek_enc, [deepseek_valid_geom])
+        j13_periodic_inflight_ok = False
+        try:
+            with tempfile.TemporaryDirectory(prefix="openskydive-suite-j13e-") as td13e:
+                tmp13e = pathlib.Path(td13e)
+                sock13e = tmp13e / "control.sock"
+                cfg13e_path = tmp13e / "suite_j13e.json"
+                port13e = pick_free_port()
+                cfg13e = build_cfg(
+                    tmp13e / "run",
+                    vm_u13e,
+                    l2_u13e,
+                    ds_u13e,
+                    auto_tick_ms=0,
+                    keyframe_every=2,
+                    max_motor_turns=12,
+                )
+                cfg13e_path.write_text(json.dumps(cfg13e, indent=2))
+                proc13e = subprocess.Popen(
+                    [
+                        str(AFFORDANCE_BIN),
+                        "serve",
+                        str(cfg13e_path),
+                        "--listen",
+                        f"127.0.0.1:{port13e}",
+                        "--control",
+                        str(sock13e),
+                    ],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                ctrl13e = ControlClient(sock13e)
+                base13e = f"http://127.0.0.1:{port13e}"
+                try:
+                    wait_running(ctrl13e)
+                    wait_for(lambda: http_json(f"{base13e}/status")[0] == 200, 5.0, "J13e /status unavailable")
+                    with st13e.lock:
+                        st13e.delay_deepseek_next = True
+                    r = ctrl13e.request({"type": "event", "target": "root", "name": "frame_tick", "payload": {"seq": 1}})
+                    assert r["type"] == "result", r
+                    assert st13e.deepseek_delayed_entered.wait(timeout=5.0), "J13e: initial keyframe did not reach SlowBrain"
+                    wait_for(
+                        lambda: http_json(f"{base13e}/status")[1]["motor_steps"] >= 1,
+                        5.0,
+                        "J13e: tick 1 did not complete",
+                    )
+                    _, st_before = http_json(f"{base13e}/status")
+                    obs_before = st_before["obs_seq"]
+                    sup_before = st_before["suppressed_obs"]
+                    # While SlowBrain obs 1 is in flight, send periodic keyframes (seq=2,4) advancing action_epoch.
+                    for seq_kf, target_steps in ((2, 2), (4, 3)):
+                        r = ctrl13e.request({"type": "event", "target": "root", "name": "frame_tick", "payload": {"seq": seq_kf}})
+                        assert r["type"] == "result", r
+                        wait_for(
+                            lambda ts=target_steps: http_json(f"{base13e}/status")[1]["motor_steps"] >= ts,
+                            5.0,
+                            f"J13e: tick {seq_kf} did not complete",
+                        )
+                    _, st_mid = http_json(f"{base13e}/status")
+                    assert (
+                        st_mid["obs_seq"] == obs_before and st_mid["suppressed_obs"] >= sup_before + 2
+                    ), f"J13e FAIL: periodic keyframes were not suppressed while SlowBrain was in flight! {st_mid}"
+                    st13e.deepseek_delayed_release.set()
+                    assert st13e.deepseek_done_event(1).wait(timeout=5.0), "J13e: delayed SlowBrain call did not finish"
+                    time.sleep(0.06)
+                    _, st_after = http_json(f"{base13e}/status")
+                    assert (
+                        len(st_after["applied_directives"]) >= 1
+                        and not any(f.get("reason") == "superseded_by_newer_obs" for f in st_after["fenced_directives"])
+                    ), f"J13e FAIL: in-flight directive was superseded! {st_after}"
+                    # Once SlowBrain finishes, subsequent periodic keyframes MUST resume.
+                    r = ctrl13e.request({"type": "event", "target": "root", "name": "frame_tick", "payload": {"seq": 6}})
+                    assert r["type"] == "result", r
+                    assert st13e.deepseek_done_event(2).wait(timeout=5.0), "J13e: post-completion keyframe did not reach SlowBrain"
+                    _, st_next = http_json(f"{base13e}/status")
+                    assert st_next["obs_seq"] > obs_before, f"J13e FAIL: periodic keyframes did not resume! {st_next}"
+                    j13_periodic_inflight_ok = True
+                    ctrl13e.request({"type": "event", "target": "root", "name": "shutdown", "payload": {}})
+                    ctrl13e.request({"type": "close", "timeout_ms": 2000})
+                finally:
+                    st13e.deepseek_delayed_release.set()
+                    ctrl13e.close()
+                out13e, err13e = proc13e.communicate(timeout=15)
+                assert proc13e.returncode == 0, f"J13e failed rc={proc13e.returncode} stderr={err13e}"
+                h13e, m13e = require_summary_errors(json.loads(out13e), "Suite J13e")
+                total_handler_errors += h13e
+                total_model_errors += m13e
+                total_post_kill_acts += st13e.post_kill_act_requests
+        finally:
+            vm_s13e.shutdown()
+            l2_s13e.shutdown()
+            ds_s13e.shutdown()
+
         suite_j_checks["audit94a_p0_stay_paused_and_bridge_parity_and_timeout_400"] = j13_stay_paused_ok
         suite_j_checks["audit94a_p0_false_stop_ack_intervening_resume_full_tx_retry"] = j13_false_stop_tx_ok
         suite_j_checks["audit94a_p0_inflight_resume_vs_stop_seq_and_reconcile_fence"] = j13_inflight_fence_ok
@@ -8810,6 +8910,7 @@ def run_suite_j(
         )
         suite_j_checks["audit94a_p0_stale_obs_and_duplicate_handoff_cannot_commit_done"] = j13_stale_done_ok
         suite_j_checks["audit94a_p1_mock_vm_resume_rejects_held_inputs"] = j13_mock_resume_held_ok
+        suite_j_checks["periodic_obs_does_not_supersede_inflight_planner"] = j13_periodic_inflight_ok
     finally:
         vm_s13.shutdown()
         l2_s13.shutdown()
