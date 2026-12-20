@@ -1,4 +1,4 @@
-// Lane 2: Async Slow Brain (<Mount key="slow_brain" model="deepseek_v41">).
+// Lane 2: Async Slow Brain (<Mount key="slow_brain" model={planner_model}>).
 // Wakes asynchronously on keyframes, stalls, tutor queries, or goal pivots, receives
 // the latest desktop screenshot + coordinator context, and emits structured
 // `<Tool fn={handoff}/>` directives tagged with the exact triggering `obs_seq`,
@@ -301,6 +301,7 @@ export function validateHandoffPayload(args: Record<string, unknown>): HandoffVa
 
 export function SlowBrain({
   maxSlowTurns = 8,
+  plannerMaxTokens,
   escalateThink = true,
   escalateMaxTokens = 768,
   escalateTimeoutMs = 6000,
@@ -309,6 +310,7 @@ export function SlowBrain({
   onStatus,
 }: {
   maxSlowTurns?: number;
+  plannerMaxTokens?: number;
   escalateThink?: boolean;
   escalateMaxTokens?: number;
   escalateTimeoutMs?: number;
@@ -323,6 +325,14 @@ export function SlowBrain({
       binding.template_options &&
       (binding.template_options.thinking === true || binding.template_options.enable_thinking === true)
   );
+  const normalMaxTokens =
+    typeof plannerMaxTokens === "number" &&
+    Number.isFinite(plannerMaxTokens) &&
+    plannerMaxTokens >= 128
+      ? Math.floor(plannerMaxTokens)
+      : undefined;
+  const escMaxTokens = Math.max(128, Number(escalateMaxTokens) || 768, normalMaxTokens || 0);
+  const baseCallOpts = normalMaxTokens !== undefined ? { max_new: normalMaxTokens } : {};
   const [thinkingMode, setThinkingMode] = useState(baseThinking, "thinkingMode");
   const [inFlight, setInFlight] = useRef<{
     ctrl: AbortController;
@@ -656,7 +666,7 @@ export function SlowBrain({
         }
         if (includeBoundedThinkHint) {
           lines.push(
-            `Keep your reasoning concise (<=120 words) so you finish cleanly within the ${escalateMaxTokens}-token budget and call handoff once.`
+            `Keep your reasoning concise (<=120 words) so you finish cleanly within the ${escMaxTokens}-token budget and call handoff once.`
           );
         }
       } else if (trigger === "stall") {
@@ -713,7 +723,7 @@ export function SlowBrain({
         })();
         try {
           const escOut = await log.call(undefined, {
-            max_new: Math.max(128, Number(escalateMaxTokens) || 768),
+            max_new: escMaxTokens,
             signal: escCtrl.signal,
           });
           escDone = true;
@@ -758,7 +768,7 @@ export function SlowBrain({
               { type: "text", text: buildObsText(false) },
             ],
           });
-          out = await log.call(undefined, { signal: ctrl.signal });
+          out = await log.call(undefined, { ...baseCallOpts, signal: ctrl.signal });
           modelCallCompleted = true;
         }
       } else {
@@ -774,7 +784,7 @@ export function SlowBrain({
             { type: "text", text: buildObsText(false) },
           ],
         });
-        out = await log.call(undefined, { signal: ctrl.signal });
+        out = await log.call(undefined, { ...baseCallOpts, signal: ctrl.signal });
         modelCallCompleted = true;
       }
 

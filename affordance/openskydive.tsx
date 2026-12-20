@@ -4,7 +4,7 @@
 //   Owns canonical task/control state + atomic motor-lease, monotonic `intent.seq`,
 //   `obs_seq` + `control_gen` stale-directive fencing, and orchestrates:
 //     - Lane 1: Voice/Intent (`<Mount key="voice">`) — priority "immediate" kill/quiet/resume/tutor
-//     - Lane 2: Slow Brain (`<Mount key="slow_brain" model="deepseek_v41">`) — async planning
+//     - Lane 2: Slow Brain (`<Mount key="slow_brain" model={planner_model}>`) — async planning
 //     - Lane 3: Fast Motor (`<Mount key="motor" model="lumine2" machines={["vm"]}>`) — 5 Hz binary JPEG loop
 
 import { useRequests } from "@affordance/lib/http_server.tsx";
@@ -51,6 +51,8 @@ export interface OpenSkydiveProps {
   resume_ack_timeout_ms?: number;
   resume_ack_delay_ms?: number;
   motor_backend?: "sglang" | "sash";
+  planner_model?: string;
+  planner_max_tokens?: number;
   escalate_think?: boolean;
   escalate_max_tokens?: number;
   escalate_timeout_ms?: number;
@@ -67,6 +69,8 @@ export default function Main({
   resume_ack_timeout_ms = 5000,
   resume_ack_delay_ms = 0,
   motor_backend = "sglang",
+  planner_model = "deepseek_v41",
+  planner_max_tokens,
   escalate_think = true,
   escalate_max_tokens = 768,
   escalate_timeout_ms = 6000,
@@ -2316,9 +2320,10 @@ export default function Main({
         <VoiceLane rootId="root" />
       </Mount>
 
-      <Mount key="slow_brain" model="deepseek_v41" machines={[]}>
+      <Mount key="slow_brain" model={planner_model} machines={[]}>
         <SlowBrain
           maxSlowTurns={max_slow_turns}
+          plannerMaxTokens={planner_max_tokens}
           escalateThink={escalate_think}
           escalateMaxTokens={escalate_max_tokens}
           escalateTimeoutMs={escalate_timeout_ms}

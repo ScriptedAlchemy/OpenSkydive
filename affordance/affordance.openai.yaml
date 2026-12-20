@@ -1,0 +1,29 @@
+# Optional Lane 2 overlay for a vision planner with streaming tool calls.
+# start.sh selects this with PLANNER_BACKEND=openai. For a manual launch,
+# set PLANNER_BASE_URL and PLANNER_MODEL and add -f affordance.openai.yaml
+# after -f affordance.sash.yaml (see README.md, step 4).
+
+models:
+  # Affordance validates every named binding. Drop the unused planner and
+  # keep its local credentials and SGLang options out of the chat binding.
+  deepseek_v41: null
+  chat_planner:
+    kind: chat
+    url: ${PLANNER_BASE_URL}
+    model: ${PLANNER_MODEL}
+    template: messages
+    stream: true
+    sampling:
+      temperature: 0.2
+    # Affordance requires a local encoder on every named binding. Reuse the
+    # motor encoder for layout. The chat server tokenizes the actual messages.
+    tokenizer: ${AFFORDANCE_HOME}/ref/tokenizers/LumineResearch__Lumine2.json
+    # The server knows the image token cost. SlowBrain bounds history by turns.
+    context: "none"
+
+instances:
+  "[0]":
+    props:
+      planner_model: chat_planner
+      planner_max_tokens: 4096
+      escalate_think: false

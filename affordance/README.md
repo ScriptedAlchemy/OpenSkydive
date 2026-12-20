@@ -57,6 +57,7 @@ motor carrying on a little past the end before the planner calls it done.
 |---|---|
 | `affordance.yaml` | The deployment: model bindings, machines, the root instance and its props. |
 | `affordance.sash.yaml` | Overlay that routes the motor lane through the OpenSkydive SASH motor server (`/v1/chat/completions`). This is the path used for the released weights. |
+| `affordance.openai.yaml` | Optional Chat Completions planner overlay for the slow brain (see step 4). |
 | `openskydive.tsx` | **Root coordinator** (no model). Owns the objective, mode (`ACT` / `QUIET_HOLD` / `DONE_QUIET`), pause state, the control generation counter and the motor lease; applies intents in sequence order; fences planner directives that predate a stop or goal change; serves the HTTP control surface. |
 | `voice.tsx`, `voice_bridge.py`, `voice_intent_stream.py` | **Lane 1, voice / intent.** Classifies text or transcribed speech as `kill`, `quiet`, `resume`, `tutor`, `coach`, `reflex` or `goal`. Stop and prohibition phrases are dispatched to the root with immediate priority. `voice_bridge.py` is a persistent command machine; local speech-to-text is optional. |
 | `slow_brain.tsx` | **Lane 2, slow brain.** An asynchronous planner that wakes on keyframes, stalls, tutor questions and goal changes, looks at the screenshot, and hands the motor a directive (optionally with a target point, drag target, path, stop condition or `complete`). |
@@ -88,22 +89,24 @@ persistent command machines and the `deepseek-ai/DeepSeek-V4.1-Flash-1214` templ
 Affordance pull requests #33 to #35 (commit `4eb24b3`); older commits lack them. The smoke test
 below was run against `main` at commit `03cfac6`, so use that commit or newer.
 
-### 2. Add the two tokenizer files
+### 2. Add tokenizer files
 
-The Affordance repository does not track tokenizer files, so add the two this deployment names:
+Both backends need the motor tokenizer. The Chat Completions planner reuses it for local layout
+and sends messages to the server for tokenization. Only the default planner and the original
+`smoke_test.py` suite also need the DeepSeek tokenizer.
 
 ```bash
 cd "$AFFORDANCE_HOME"
 
-# Planner tokenizer. The DeepSeek-V4.1-Flash file from Affordance's test-tokenizer release is
-# the same tokenizer; this deployment looks for it under the -1214 name.
+# Motor tokenizer from the model weights, required for both backends.
+mkdir -p ref/tokenizers
+cp /path/to/OpenSkydive-9B-preview/tokenizer.json \
+   ref/tokenizers/LumineResearch__Lumine2.json
+
+# Default DeepSeek planner only. The release file is the same tokenizer under a shorter name.
 ./tools/fetch-test-tokenizers.sh
 cp ref/tokenizers/deepseek-ai__DeepSeek-V4.1-Flash.json \
    ref/tokenizers/deepseek-ai__DeepSeek-V4.1-Flash-1214.json
-
-# Motor tokenizer: the tokenizer.json shipped with the model weights.
-cp /path/to/OpenSkydive-9B-preview/tokenizer.json \
-   ref/tokenizers/LumineResearch__Lumine2.json
 ```
 
 To keep tokenizers somewhere else, override the paths with `--set` or an `affordance.local.yaml`
@@ -122,10 +125,38 @@ demos used the SASH overlay.
 
 ### 4. A planner endpoint
 
-The slow brain is bound to `deepseek-ai/DeepSeek-V4.1-Flash-1214` served by SGLang (token-level
-`/generate`) at `DEEPSEEK_URL` (default `http://127.0.0.1:30001`). Using a different planner means
-changing the `models.deepseek_v41` binding (template, tokenizer, endpoint kind) in
-`affordance.yaml`; that has not been tested here.
+By default, `./start.sh` uses `deepseek-ai/DeepSeek-V4.1-Flash-1214` on SGLang
+(token-level `/generate`) at `DEEPSEEK_URL` (default `http://127.0.0.1:30001`).
+
+#### OpenAI-compatible vision planner
+
+Use an Affordance build from `ff84b2c` or newer for streaming chat bindings. The endpoint must
+accept JPEG data URLs and stream structured `handoff` tool calls over Chat Completions. It receives
+screenshots, goals, coaching notes and motor history, so use a server you trust with that data.
+
+After setting up the desktop agent below, run this from the OpenSkydive `affordance/` directory.
+Use the model ID served by your endpoint and include its API prefix in the base URL. Affordance
+appends `/chat/completions`.
+
+```bash
+export PLANNER_BACKEND=openai
+export PLANNER_BASE_URL=http://127.0.0.1:8080/v1
+export PLANNER_MODEL=my-vision-model
+# Optional bearer authentication. The file contains a line like PLANNER_API_KEY=your-key.
+# export PLANNER_API_KEY_FILE=/run/secrets/planner.env
+./start.sh
+```
+
+For authenticated endpoints, use a file with one unquoted `PLANNER_API_KEY=value` line.
+The launcher sends the bearer token to `/models` and stops on HTTP 401 or 403. Servers that
+omit model listing (404 or 405) are checked for reachability only. Affordance reads the same
+file for Chat Completions requests. `SASH_URL` still selects the motor server.
+
+The overlay selects a separate `chat_planner` binding so credentials configured for
+`deepseek_v41` stay with that server. It disables DeepSeek-specific thinking escalation.
+It raises the planner reply budget to 4096 tokens (`PLANNER_MAX_TOKENS`) so reasoning-capable models have room to emit a `handoff` tool call.
+The server enforces its context limit and the planner bounds history by `max_slow_turns`.
+To return to SGLang, set `PLANNER_BACKEND=deepseek` and restart.
 
 ### 5. The desktop agent, on the machine being controlled
 
@@ -269,6 +300,10 @@ python3 smoke_test.py
 `LUMINE2_TOKENIZER` / `DEEPSEEK_TOKENIZER` override the tokenizer files the test loads. It prints a
 JSON report and exits 0 when all 10 suites pass, which takes about two minutes.
 
+For the Chat Completions path, run `python3 smoke_test_openai.py` with `AFFORDANCE_HOME` set
+and the motor tokenizer installed. It launches `start.sh` against local mocks and checks the
+screenshot, streamed tool call, desktop movement, tool history and final pause.
+
 Two components carry their own self-tests, which use mocks and touch no display:
 
 ```bash
@@ -301,8 +336,6 @@ part of the GPU-free check.
 - **Journals grow.** With `fsync: false` the run still writes full replayable journals and spills
   frames of 64 KiB or more to `.affordance/blobs/`. Clear or archive `.affordance/` between long
   sessions.
-- **Planner coupling.** The planner lane has only been run with DeepSeek-V4.1-Flash-1214 on SGLang.
-  You need access to such a server; it is the one large piece this repository does not set up.
 - **Restart the desktop agent with the runtime.** The agent remembers the last pause it was given.
   A runtime started against an agent left over from an earlier session comes up paused and stays
   that way until it gets a goal. `start.sh` always starts a fresh agent.
