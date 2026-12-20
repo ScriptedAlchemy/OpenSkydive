@@ -165,6 +165,10 @@ export default function Main({
     epoch: number;
     gen: number;
   } | null>(null, "lastPeriodicObsRef");
+  const [plannerInFlightRef, setPlannerInFlightRef] = useRef<{
+    obs_seq: number;
+    gen: number;
+  } | null>(null, "plannerInFlightRef");
   const [issuedObsBySeqRef, setIssuedObsBySeqRef] = useRef<
     Record<
       number,
@@ -465,6 +469,13 @@ export default function Main({
   });
 
   // Audit #91A P1.7 + #92A P1.6: Clear cached previous keyframe & stale observation counters on
+  const clearPlannerInFlight = (obsSeq?: number) => {
+    const cur = plannerInFlightRef();
+    if (cur !== null && (obsSeq === undefined || obsSeq >= cur.obs_seq)) {
+      setPlannerInFlightRef(null);
+    }
+  };
+
   // reset_context, generation bump, or new goal so stale pre-transition observations are NEVER reused!
   const clearCachedObservation = () => {
     setLatestFrameB64Ref(null);
@@ -474,6 +485,7 @@ export default function Main({
     setPendingGoalObsRef(null);
     setStallTicksRef(0);
     setStallTicks(0);
+    setPlannerInFlightRef(null);
   };
 
   // Audit #93A P0-14: Clear completion whenever a stop is pending/failed or superseded!
@@ -703,27 +715,6 @@ export default function Main({
       ]);
       return;
     }
-    // Back-pressure for periodic looks. Every observation supersedes the one before it,
-    // and the planner needs several motor ticks to answer. Pushing a stall or keyframe
-    // frame on every tick therefore fenced each reply as "superseded" the moment it
-    // arrived, so an idle motor could never be told it was done. While nothing has
-    // changed (same action epoch, same control generation), issue at most one periodic
-    // observation per PERIODIC_OBS_MIN_STEPS motor steps and let the planner answer it.
-    // Counted in motor steps, not wall time, so replay stays deterministic.
-    if (trigger === "stall" || trigger === "keyframe") {
-      const last = lastPeriodicObsRef();
-      const step = motorStepCountRef();
-      if (
-        last !== null &&
-        last.epoch === actionEpochRef() &&
-        last.gen === gen &&
-        step - last.step < PERIODIC_OBS_MIN_STEPS
-      ) {
-        setSuppressedObs(n => n + 1);
-        return;
-      }
-      setLastPeriodicObsRef({ step, epoch: actionEpochRef(), gen });
-    }
     const nextSeq = obsSeqRef() + 1;
     setObsSeqRef(nextSeq);
     setObsSeq(nextSeq);
@@ -748,6 +739,7 @@ export default function Main({
     });
     if (trigger !== "tutor") {
       setLatestNonTutorObsSeqRef(nextSeq);
+      setPlannerInFlightRef({ obs_seq: nextSeq, gen });
     }
     setEventOrder(xs => [...xs, `obs_push:${nextSeq}:gen=${gen}:ep=${curActionEpoch}:${trigger}`]);
     harness.send(
@@ -769,6 +761,57 @@ export default function Main({
         tutor_query: tutorQuery || "",
       },
       { event: "observe", coalesce: "slow_obs" }
+    );
+  };
+
+  // Back-pressure for motor-driven periodic looks (keyframe / stall). Explicit
+  // observe_now, goal, pivot, coach, and tutor observations bypass this throttle.
+  // While the planner has an unanswered look in this generation, or while the screen
+  // is unchanged for fewer than PERIODIC_OBS_MIN_STEPS motor steps, suppress periodic
+  // re-polls so slow planners are not fenced as superseded_by_newer_obs.
+  const pushPeriodicObservation = (
+    frameDataUrl: string,
+    trigger: "keyframe" | "stall",
+    frameGen: number,
+    frameProvenance: "vm_motor" | "vm_coordinator"
+  ) => {
+    const gen = controlGenRef();
+    if (leaseRef() || pausedRef() || modeRef() !== "ACT" || frameGen !== gen) {
+      pushSlowBrainObservation(
+        frameDataUrl,
+        trigger,
+        undefined,
+        undefined,
+        false,
+        undefined,
+        frameGen,
+        frameProvenance
+      );
+      return;
+    }
+    const inFlight = plannerInFlightRef();
+    const last = lastPeriodicObsRef();
+    const step = motorStepCountRef();
+    if (
+      (inFlight !== null && inFlight.gen === gen) ||
+      (last !== null &&
+        last.epoch === actionEpochRef() &&
+        last.gen === gen &&
+        step - last.step < PERIODIC_OBS_MIN_STEPS)
+    ) {
+      setSuppressedObs(n => n + 1);
+      return;
+    }
+    setLastPeriodicObsRef({ step, epoch: actionEpochRef(), gen });
+    pushSlowBrainObservation(
+      frameDataUrl,
+      trigger,
+      undefined,
+      undefined,
+      false,
+      undefined,
+      frameGen,
+      frameProvenance
     );
   };
 
@@ -2324,6 +2367,14 @@ export default function Main({
           escalateTimeoutMs={escalate_timeout_ms}
           escalateStallThreshold={escalate_stall_threshold}
           onStatus={(st: Record<string, unknown>) => {
+            if (st?.reset_context === true) {
+              clearPlannerInFlight();
+            } else if (
+              (st?.busy === false || st?.stale_or_missing_obs === true) &&
+              typeof st.obs_seq === "number"
+            ) {
+              clearPlannerInFlight(st.obs_seq);
+            }
             if (st && st.invalid_handoff) {
               setRejectedHandoffs(xs => [...xs, st]);
               setEventOrder(xs => [...xs, `handoff_rejected:${String(st.error || "invalid")}`]);
@@ -2369,6 +2420,7 @@ export default function Main({
               d.trigger === "tutor" &&
               dGen === curGen &&
               dSeq >= fenceSeqRef();
+            if (!isTutorReply) clearPlannerInFlight(dSeq);
 
             // ATOMIC MOTOR-LEASE, `obs_seq`, AND `control_gen` STALE-DIRECTIVE FENCE:
             // Any directive computed before a fence (`dSeq < fenceSeq`), from a stale control
@@ -2590,6 +2642,8 @@ export default function Main({
               setAppliedDirectives(xs => [...xs, appliedRec]);
               setModeRef("ACT");
               setMode("ACT");
+              setStallTicksRef(0);
+              setStallTicks(0);
               clearCompletionState(false);
               setEventOrder(xs => [...xs, `applied:${dSeq}:ACT`]);
               harness.send(
@@ -2710,16 +2764,7 @@ export default function Main({
                   frameProv
                 );
               } else if (info.keyframe && !pausedRef() && modeRef() === "ACT") {
-                pushSlowBrainObservation(
-                  url,
-                  "keyframe",
-                  undefined,
-                  undefined,
-                  false,
-                  undefined,
-                  frameGen,
-                  frameProv
-                );
+                pushPeriodicObservation(url, "keyframe", frameGen, frameProv);
               }
             }
           }}
@@ -2760,16 +2805,7 @@ export default function Main({
               !pausedRef() &&
               modeRef() === "ACT"
             ) {
-              pushSlowBrainObservation(
-                `data:image/jpeg;base64,${b64}`,
-                "stall",
-                undefined,
-                undefined,
-                false,
-                undefined,
-                fGen,
-                fProv
-              );
+              pushPeriodicObservation(`data:image/jpeg;base64,${b64}`, "stall", fGen, fProv);
             }
           }}
           onLeaseAcquire={(info: Record<string, unknown>) => {
