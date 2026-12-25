@@ -6,7 +6,7 @@ import Security
 ///
 /// Off unless the person turns it on. It listens on the loopback address and
 /// every request must carry the token (header `X-Skydive-Token`), because
-/// anything that can reach it can start a run.
+/// status can include the current objective. Scripts cannot start a run.
 final class ControlServer {
     struct Request {
         var method: String

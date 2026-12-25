@@ -17,7 +17,7 @@ struct PermissionsView: View {
                     granted: model.permissions.screenRecording,
                     symbol: "rectangle.dashed.badge.record",
                     title: "Screen Recording",
-                    why: "Lets the model see the screen. Frames are sent only to the model address you set under Models.",
+                    why: "Lets the model see the screen. Frames go only to local DeepSeek through the loopback tunnel.",
                     action: { model.requestScreenRecording() })
 
                 permission(
@@ -104,7 +104,7 @@ struct ActivityView: View {
         ZStack {
             RoundedRectangle(cornerRadius: 8).fill(.quaternary)
             if let image = model.framePreview {
-                Image(nsImage: image).resizable()
+                Image(nsImage: image).resizable().scaledToFit()
             } else {
                 Text("No frame yet").foregroundStyle(.secondary)
             }
@@ -134,7 +134,7 @@ struct ActivityView: View {
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator.opacity(0.6)))
         .overlay {
             if model.run.log.isEmpty {
-                Text("Thoughts and actions from the next run appear here.")
+                Text("Actions from the next run appear here.")
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .padding()
@@ -148,7 +148,6 @@ struct LogRow: View {
 
     private var symbol: String {
         switch line.kind {
-        case .thought: return "bubble.left"
         case .action: return "cursorarrow.rays"
         case .problem: return "exclamationmark.triangle"
         case .status: return "flag"
@@ -162,7 +161,7 @@ struct LogRow: View {
                 .frame(width: 16)
             Text(line.text)
                 .font(line.kind == .action ? .system(.callout, design: .monospaced) : .callout)
-                .foregroundStyle(line.kind == .thought ? Color.primary : Color.secondary)
+                .foregroundStyle(Color.secondary)
                 .textSelection(.enabled)
         }
     }
@@ -177,7 +176,7 @@ struct SettingsView: View {
         @Bindable var model = model
         Form {
             Section("Safety") {
-                Toggle("Hand control back when I touch the mouse or keyboard", isOn: $model.settings.stopOnHumanInput)
+                Text("Moving the pointer or pressing a key always stops a live run.")
                 Toggle("Let the model use the keyboard", isOn: $model.settings.allowKeyboard)
                 Stepper(value: $model.settings.maxSeconds, in: 10...1800, step: 10) {
                     Text("Stop after \(Int(model.settings.maxSeconds)) seconds")
@@ -187,18 +186,9 @@ struct SettingsView: View {
                 }
             }
 
-            Section("Model behaviour") {
-                Toggle("Send Ctrl shortcuts as Command", isOn: $model.settings.ctrlAsCommand)
-                Text("The model learned shortcuts such as Ctrl+S on Linux. On a Mac those are Command+S.")
-                    .font(.callout).foregroundStyle(.secondary)
-                Toggle("Actions only, no written thoughts", isOn: $model.settings.actionOnly)
-                Text("Faster, but the model can no longer say when it is finished, so runs end on the time limit or when it goes idle.")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-
             Section("Control from scripts") {
                 Toggle("Allow local control on this Mac", isOn: $model.settings.localControlEnabled)
-                Text("Opens a control address on this Mac only, protected by a token. Anything that can read the token can start a run, so leave this off unless you use it.")
+                Text("Opens a control address on this Mac only, protected by a token. Scripts can check status and stop a run. Starting requires the app.")
                     .font(.callout).foregroundStyle(.secondary)
                 if model.settings.localControlEnabled {
                     LabeledContent("Port") {

@@ -3,25 +3,14 @@ import Foundation
 /// Everything the person has chosen. One file on disk, one owner
 /// (`SettingsStore`); every surface reads this and nothing else keeps a copy.
 public struct AppSettings: Codable, Equatable {
-    public static let currentSchema = 1
+    public static let currentSchema = 2
 
     public var schemaVersion = AppSettings.currentSchema
-
-    /// Where the motor model runs. The app sends screen frames only here.
-    public var motorURL = "http://127.0.0.1:19891"
 
     public var maxSeconds = 120.0
     public var countdownSeconds = 3.0
     /// Let the model press keys, not only move and click.
     public var allowKeyboard = true
-    /// The model learned shortcuts as Ctrl+key on Linux; send them as Command+key.
-    public var ctrlAsCommand = true
-    /// Hand control back the moment the person touches the mouse or keyboard.
-    public var stopOnHumanInput = true
-    /// Ask the motor for actions only (no written thoughts). Faster, but the
-    /// model can no longer say when it is finished.
-    public var actionOnly = false
-
     /// Keep every frame sent to the model next to the run's trace. Useful for
     /// a bug report; off by default because the frames show your screen.
     public var saveFrames = false
@@ -35,22 +24,17 @@ public struct AppSettings: Codable, Equatable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case schemaVersion, motorURL, maxSeconds, countdownSeconds, allowKeyboard, ctrlAsCommand
-        case stopOnHumanInput, actionOnly, saveFrames, localControlEnabled, localControlPort, recentObjectives
+        case schemaVersion, maxSeconds, countdownSeconds, allowKeyboard
+        case saveFrames, localControlEnabled, localControlPort, recentObjectives
     }
 
     // Missing keys take their defaults, so older files keep loading.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = AppSettings()
-        schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? d.schemaVersion
-        motorURL = try c.decodeIfPresent(String.self, forKey: .motorURL) ?? d.motorURL
         maxSeconds = try c.decodeIfPresent(Double.self, forKey: .maxSeconds) ?? d.maxSeconds
         countdownSeconds = try c.decodeIfPresent(Double.self, forKey: .countdownSeconds) ?? d.countdownSeconds
         allowKeyboard = try c.decodeIfPresent(Bool.self, forKey: .allowKeyboard) ?? d.allowKeyboard
-        ctrlAsCommand = try c.decodeIfPresent(Bool.self, forKey: .ctrlAsCommand) ?? d.ctrlAsCommand
-        stopOnHumanInput = try c.decodeIfPresent(Bool.self, forKey: .stopOnHumanInput) ?? d.stopOnHumanInput
-        actionOnly = try c.decodeIfPresent(Bool.self, forKey: .actionOnly) ?? d.actionOnly
         saveFrames = try c.decodeIfPresent(Bool.self, forKey: .saveFrames) ?? d.saveFrames
         localControlEnabled = try c.decodeIfPresent(Bool.self, forKey: .localControlEnabled) ?? d.localControlEnabled
         localControlPort = try c.decodeIfPresent(Int.self, forKey: .localControlPort) ?? d.localControlPort
@@ -71,8 +55,6 @@ public struct AppSettings: Codable, Equatable {
         cfg.maxSeconds = maxSeconds
         cfg.countdownSeconds = countdownSeconds
         cfg.allowKeyboard = allowKeyboard
-        cfg.humanStop = stopOnHumanInput
-        cfg.actionOnly = actionOnly
         cfg.dryRun = dryRun
         return cfg
     }

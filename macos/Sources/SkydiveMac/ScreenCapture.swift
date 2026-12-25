@@ -21,10 +21,10 @@ public final class ScreenCapturer {
     }
 
     /// The size to capture at: the display's own shape (the system will not
-    /// stretch for us, it pads), at up to twice the motor frame so text stays
+    /// stretch for us, it pads), at up to 2880 pixels wide so small regions stay
     /// readable after `FrameRenderer` scales it down.
     public static func captureSize(points: (width: Int, height: Int), nativePixelWidth: Int) -> (width: Int, height: Int) {
-        let width = max(1, min(max(nativePixelWidth, points.width), MotorFrame.width * 2))
+        let width = max(1, min(max(nativePixelWidth, points.width), 2880))
         let height = max(1, Int((Double(width) * Double(points.height) / Double(max(1, points.width))).rounded()))
         return (width, height)
     }
@@ -38,7 +38,7 @@ public final class ScreenCapturer {
         } catch {
             throw DesktopError("cannot read the screen (is Screen Recording allowed?): \(error.localizedDescription)")
         }
-        guard let display = content.displays.first(where: { $0.displayID == displayID }) ?? content.displays.first else {
+        guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
             throw DesktopError("no display to capture")
         }
         let native = CGDisplayCopyDisplayMode(display.displayID)?.pixelWidth ?? display.width
@@ -61,74 +61,26 @@ public final class ScreenCapturer {
     }
 }
 
-/// Turns a screen image into exactly what the motor was trained on:
-/// 1280x720, with a plain arrow whose tip is at the pointer position.
+/// Preserve the display aspect ratio and the exact crop used for this decision.
 public enum FrameRenderer {
-    // The same arrow the Python harness draws (openskydive/desktop/base.py).
-    private static let arrow: [(CGFloat, CGFloat)] = [(0, 0), (0, 16), (4, 12), (7, 19), (10, 18), (7, 11), (12, 11)]
-    private static let dark = CGColor(srgbRed: 18 / 255, green: 20 / 255, blue: 24 / 255, alpha: 1)
-    private static let white = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
-
-    public static func motorFrame(from image: CGImage, cursorInFrame: (x: Int, y: Int)?) throws -> CGImage {
-        let width = MotorFrame.width, height = MotorFrame.height
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+    public static func render(_ image: CGImage, screen: (Int, Int), cursor: (Int, Int),
+                              crop: PixelRect? = nil) throws -> CapturedFrame {
+        let region = crop ?? PixelRect(x: 0, y: 0, width: image.width, height: image.height)
+        let scale = min(1, 1600 / Double(max(1, region.width, region.height)))
+        let width = max(1, Int((Double(region.width) * scale).rounded()))
+        let height = max(1, Int((Double(region.height) * scale).rounded()))
+        let geometry = try FrameGeometry(width: width, height: height, capture: (image.width, image.height),
+                                         screen: screen, crop: region)
+        guard let source = image.cropping(to: CGRect(x: region.x, y: region.y, width: region.width, height: region.height)),
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
               let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
-            throw DesktopError("cannot create the frame buffer")
+            throw DesktopError("Cannot render the screenshot.")
         }
         ctx.interpolationQuality = .high
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-
-        if let cursor = cursorInFrame {
-            // Work in top-left pixel coordinates, like the frame itself.
-            ctx.translateBy(x: 0, y: CGFloat(height))
-            ctx.scaleBy(x: 1, y: -1)
-            ctx.setShouldAntialias(false)
-            let path = CGMutablePath()
-            for (i, p) in arrow.enumerated() {
-                let point = CGPoint(x: CGFloat(cursor.x) + p.0 + 0.5, y: CGFloat(cursor.y) + p.1 + 0.5)
-                if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
-            }
-            path.closeSubpath()
-            ctx.setLineJoin(.miter)
-            ctx.addPath(path)
-            ctx.setStrokeColor(white)
-            ctx.setLineWidth(2)
-            ctx.strokePath()
-            ctx.addPath(path)
-            ctx.setFillColor(dark)
-            ctx.fillPath()
-            ctx.addPath(path)
-            ctx.setStrokeColor(white)
-            ctx.setLineWidth(1)
-            ctx.strokePath()
-            ctx.setFillColor(dark)
-            ctx.fill(CGRect(x: cursor.x, y: cursor.y, width: 1, height: 1))
-        }
-        guard let out = ctx.makeImage() else { throw DesktopError("cannot render the frame") }
-        return out
-    }
-
-    /// The system encoder's quality scale is not libjpeg's. Measured on a
-    /// 1280x720 desktop frame, these settings give the same file size as the
-    /// Python harness at quality 70, 78 and 85; in between is interpolated.
-    public static func encoderQuality(forHarnessQuality quality: Int) -> Double {
-        let measured: [(Double, Double)] = [(70, 0.46), (78, 0.52), (85, 0.61)]
-        let q = Double(quality)
-        var lower = measured[0], upper = measured[measured.count - 1]
-        for (a, b) in zip(measured, measured.dropFirst()) where q >= a.0 && q <= b.0 {
-            lower = a
-            upper = b
-        }
-        if q <= measured[0].0 { upper = measured[1] }
-        if q >= measured[measured.count - 1].0 { lower = measured[measured.count - 2] }
-        let slope = (upper.1 - lower.1) / (upper.0 - lower.0)
-        return min(0.95, max(0.2, lower.1 + (q - lower.0) * slope))
-    }
-
-    /// Encodes at a quality given on the Python harness's 1-100 scale.
-    public static func jpeg(_ image: CGImage, harnessQuality: Int) throws -> Data {
-        try jpeg(image, quality: encoderQuality(forHarnessQuality: harnessQuality))
+        ctx.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let frame = ctx.makeImage() else { throw DesktopError("Cannot render the screenshot.") }
+        return try CapturedFrame(jpeg: jpeg(frame, quality: 0.85), geometry: geometry, cursor: cursor)
     }
 
     static func jpeg(_ image: CGImage, quality: Double) throws -> Data {
@@ -149,8 +101,8 @@ public final class MacDesktop: Desktop {
     public let injector: EventInjector
     private let capturer: ScreenCapturer
 
-    public init(ctrlAsCommand: Bool = true, displayID: CGDirectDisplayID = CGMainDisplayID()) {
-        injector = EventInjector(displayID: displayID, ctrlAsCommand: ctrlAsCommand)
+    public init(displayID: CGDirectDisplayID = CGMainDisplayID()) {
+        injector = EventInjector(displayID: displayID)
         capturer = ScreenCapturer(displayID: displayID)
     }
 
@@ -160,13 +112,8 @@ public final class MacDesktop: Desktop {
         try await capturer.prepare()
     }
 
-    public func captureMotorFrame(jpegQuality: Int) async throws -> CapturedFrame {
+    public func capture(crop: PixelRect?) async throws -> CapturedFrame {
         let image = try await capturer.capture()
-        let screen = injector.screenSize()
-        let cursor = injector.cursorPosition()
-        let fx = (Double(cursor.x) * Double(MotorFrame.width) / Double(max(1, screen.width))).rounded(.toNearestOrEven)
-        let fy = (Double(cursor.y) * Double(MotorFrame.height) / Double(max(1, screen.height))).rounded(.toNearestOrEven)
-        let frame = try FrameRenderer.motorFrame(from: image, cursorInFrame: (Int(fx), Int(fy)))
-        return CapturedFrame(jpeg: try FrameRenderer.jpeg(frame, harnessQuality: jpegQuality), screen: screen, cursor: cursor)
+        return try FrameRenderer.render(image, screen: injector.screenSize(), cursor: injector.cursorPosition(), crop: crop)
     }
 }

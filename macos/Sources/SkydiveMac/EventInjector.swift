@@ -16,7 +16,6 @@ public final class EventInjector: InputDevice {
 
     private let displayID: CGDirectDisplayID
     private let source: CGEventSource?
-    private let ctrlAsCommand: Bool
     private var flags: CGEventFlags = []
     private var heldModifiers: [String: Int] = [:]
     private var heldButtons: [String] = []
@@ -30,9 +29,8 @@ public final class EventInjector: InputDevice {
     private static let doubleClickSeconds = 0.5
     private static let doubleClickDistance = 4
 
-    public init(displayID: CGDirectDisplayID = CGMainDisplayID(), ctrlAsCommand: Bool = true) {
+    public init(displayID: CGDirectDisplayID = CGMainDisplayID()) {
         self.displayID = displayID
-        self.ctrlAsCommand = ctrlAsCommand
         source = CGEventSource(stateID: .hidSystemState)
         source?.userData = Self.eventTag
         // Never hold back the person's own mouse or keyboard after we post.
@@ -134,9 +132,16 @@ public final class EventInjector: InputDevice {
         post(event)
     }
 
-    public func key(_ name: String, down: Bool) {
-        var key = name
-        if ctrlAsCommand && (key == "ctrl" || key == "ctrlright") { key = "cmd" }
+    public func typeCharacter(_ text: String) {
+        let units = Array(text.utf16)
+        for down in [true, false] {
+            let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down)
+            event?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+            post(event)
+        }
+    }
+
+    public func key(_ key: String, down: Bool) {
         guard let code = Self.keyCodes[key] else { return }
         if Self.modifierFlags[key] != nil {
             heldModifiers[key] = max(0, (heldModifiers[key] ?? 0) + (down ? 1 : -1))

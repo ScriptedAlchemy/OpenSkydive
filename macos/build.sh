@@ -25,9 +25,9 @@ FULL_VERSION="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' ../openskydive/__init__.
 VERSION="${FULL_VERSION%%[a-z]*}"
 BUILD="$(git -C "$HERE" rev-list --count HEAD 2>/dev/null || echo 1)"
 
-swift build -c "$CONFIG" --product OpenSkydive
-swift build -c "$CONFIG" --product skydive-icon
-BIN="$(swift build -c "$CONFIG" --show-bin-path)"
+xcrun swift build -c "$CONFIG" --product OpenSkydive
+xcrun swift build -c "$CONFIG" --product skydive-icon
+BIN="$(xcrun swift build -c "$CONFIG" --show-bin-path)"
 
 rm -rf "$APP" "$ICONSET"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"

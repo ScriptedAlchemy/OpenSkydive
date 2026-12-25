@@ -70,11 +70,11 @@ struct OverlayView: View {
         case .running:
             if run.dryRun {
                 return Pill(title: "Watching only",
-                            detail: run.lastThought.isEmpty ? "Nothing is being clicked or typed." : run.lastThought,
+                            detail: run.lastAction.isEmpty ? "Nothing is being clicked or typed." : run.lastAction,
                             live: false)
             }
             return Pill(title: "OpenSkydive is in control",
-                        detail: run.lastThought.isEmpty ? "Move the mouse or press any key to take over." : run.lastThought,
+                        detail: run.lastAction.isEmpty ? "Move the mouse or press any key to take over." : run.lastAction,
                         live: true)
         case .finished(let reason):
             let time = String(format: "%.1f", run.seconds)

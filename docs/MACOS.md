@@ -1,28 +1,19 @@
 # OpenSkydive on macOS
 
-On a Mac, OpenSkydive works as a **desktop client for a remote motor**: the Mac
-captures its screen and injects input, and the model runs on a Linux GPU
-machine that you reach over the network. Running the model itself on Apple
-Silicon is not supported yet.
+The [native Mac app](../macos/README.md) uses local DeepSeek-V4.1-Flash-1214
+through an SSH tunnel on port 18124. See its guide for the build, model requirements
+and synthetic vision tests.
 
-There are two ways to do it:
+## Command line harness
 
-| | What it is | Status |
-|---|---|---|
-| **The Mac app** | A native app with permission setup, an on-screen "in control" border, and instant takeover. See [macos/README.md](../macos/README.md). | Verified on a real desktop session (macOS 26, Apple Silicon): clicks, typing, shortcuts, takeover, stop. Built from source; no signed download yet. |
-| **The command line harness** | The same `openskydive` command as on Linux. This page. | Capture and the motor round trip verified. Input injection is implemented but **has not been verified on a real desktop session**. |
-
-If you just want to try it on a Mac, use the app.
-
-## Either way: reach the model
-
-Forward the motor port from your GPU machine and leave this running:
+The Python CLI uses the OpenSkydive motor. Forward its port from the GPU machine
+and leave this running:
 
 ```bash
 ssh -N -L 19891:127.0.0.1:19891 you@gpu-machine
 ```
 
-## Either way: two permissions
+## Permissions for both clients
 
 macOS requires two permissions for whatever captures the screen and injects
 input. Both are under **System Settings > Privacy & Security**:
@@ -36,7 +27,7 @@ For the app, the permissions belong to OpenSkydive itself and the app walks you
 through them. For the command line harness they belong to the app you launch
 it from, as described below.
 
-## The command line harness
+## Running the CLI
 
 ```bash
 git clone https://github.com/approximatelabs/OpenSkydive.git
