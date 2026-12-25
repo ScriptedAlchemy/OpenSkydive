@@ -1,31 +1,21 @@
 import Foundation
 
-// One run of the control loop: capture -> motor -> execute, with safety stops.
-// Mirrors openskydive/runner.py. The loop only reports what happened, as a
-// stream of `RunEvent`s; everything a surface shows is a fold of that stream
-// (`RunSnapshot`), and the same stream is what gets written to trace.jsonl.
-
-// MARK: - Boundaries
-
 public struct CapturedFrame {
-    public var jpeg: Data
-    public var screen: (width: Int, height: Int)
-    public var cursor: (x: Int, y: Int)
+    public let jpeg: Data
+    public let geometry: FrameGeometry
+    public let cursor: (x: Int, y: Int)
 
-    public init(jpeg: Data, screen: (width: Int, height: Int), cursor: (x: Int, y: Int)) {
+    public init(jpeg: Data, geometry: FrameGeometry, cursor: (Int, Int)) {
         self.jpeg = jpeg
-        self.screen = screen
+        self.geometry = geometry
         self.cursor = cursor
     }
 }
 
-/// A desktop the loop can see and act on.
 public protocol Desktop: AnyObject {
     var name: String { get }
     var input: InputDevice { get }
-    /// The screen as the motor expects it: 1280x720 JPEG with a visible pointer.
-    /// `jpegQuality` is on the usual 1-100 scale of the Python harness (libjpeg).
-    func captureMotorFrame(jpegQuality: Int) async throws -> CapturedFrame
+    func capture(crop: PixelRect?) async throws -> CapturedFrame
 }
 
 public struct DesktopError: Error, CustomStringConvertible {
@@ -33,34 +23,14 @@ public struct DesktopError: Error, CustomStringConvertible {
     public init(_ message: String) { description = message }
 }
 
-/// The motor, as the loop uses it.
-public protocol MotorService: AnyObject {
-    func health() async throws -> MotorHealth
-    func reset() async throws
-    func act(frameJPEG: Data, objective: String, hint: String?, actionOnly: Bool) async throws -> MotorReply
-}
-
-extension MotorClient: MotorService {}
-
-// MARK: - Configuration
-
 public struct RunConfig: Equatable {
     public var objective: String
-    public var maxSeconds: Double = 120
-    public var maxSteps: Int = 0                 // 0 = no step limit
-    public var sliceSeconds: Double = 0.022      // 6 slices -> 132 ms of motion per chunk
-    public var settleSeconds: Double = 0.045     // let the screen settle before the next frame
-    public var actionOnly: Bool = false
-    public var dryRun: Bool = false
-    public var allowKeyboard: Bool = true
-    public var humanStop: Bool = true            // stop when a person moves the pointer
-    public var humanStopDistance: Double = 12
-    public var idleStopSteps: Int = 25           // consecutive no-op chunks before stopping (0 = never)
-    public var stopOnDone: Bool = true           // stop when the model's own thought says it is finished
-    public var maxParseErrors: Int = 5
-    public var countdownSeconds: Double = 3
-    public var hint: String = ""
-    public var jpegQuality: Int = 78
+    public var maxSeconds = 120.0
+    public var maxSteps = 100
+    public var settleSeconds = 0.35
+    public var dryRun = false
+    public var allowKeyboard = true
+    public var countdownSeconds = 3.0
 
     public init(objective: String) { self.objective = objective }
 }
@@ -72,11 +42,11 @@ public enum StopReason: Equatable {
     case stepLimit
     case humanInput
     case modelDone
-    case modelIdle
+    case approvalRequired
     case parseErrors
     case userStop
     case aborted
-    case motorError(String)
+    case modelError(String)
     case desktopError(String)
 
     /// Stable identifier, as written to the trace.
@@ -86,11 +56,11 @@ public enum StopReason: Equatable {
         case .stepLimit: return "step_limit"
         case .humanInput: return "human_input"
         case .modelDone: return "model_done"
-        case .modelIdle: return "model_idle"
+        case .approvalRequired: return "approval_required"
         case .parseErrors: return "parse_errors"
         case .userStop: return "user_stop"
         case .aborted: return "aborted"
-        case .motorError(let m): return "motor_error: \(m)"
+        case .modelError(let m): return "model_error: \(m)"
         case .desktopError(let m): return "desktop_error: \(m)"
         }
     }
@@ -101,18 +71,18 @@ public enum StopReason: Equatable {
         case .stepLimit: return "Reached the step limit."
         case .humanInput: return "You took over."
         case .modelDone: return "The model reported that it is finished."
-        case .modelIdle: return "The model went idle."
-        case .parseErrors: return "The motor returned too many unreadable replies."
+        case .approvalRequired: return "Stopped for your approval or clarification."
+        case .parseErrors: return "Stopped on an invalid tool call."
         case .userStop: return "Stopped."
         case .aborted: return "Stopped mid-action."
-        case .motorError(let m): return "Motor problem: \(m)"
+        case .modelError(let m): return "DeepSeek problem: \(m)"
         case .desktopError(let m): return "Desktop problem: \(m)"
         }
     }
 
     public var isFailure: Bool {
         switch self {
-        case .parseErrors, .motorError, .desktopError: return true
+        case .parseErrors, .modelError, .desktopError: return true
         default: return false
         }
     }
@@ -163,22 +133,15 @@ public struct StepRecord: Equatable {
     public var captureMs: Double
     public var cursor: [Int]
     public var mode: String
-    public var dx: Int
-    public var dy: Int
-    public var wheel: Int
-    public var keys: [[String]]
-    public var thought: String
-    public var hint: String?
-    public var raw: String
     public var summary: String
 }
 
 public enum RunEvent {
     case connecting(objective: String, dryRun: Bool)
-    case start(objective: String, screen: [Int], desktop: String, dryRun: Bool, actionOnly: Bool)
+    case start(objective: String, screen: [Int], desktop: String, dryRun: Bool)
     case countdown(remaining: Double)
     case control                                   // the loop now owns the pointer
-    case frame(step: Int, jpeg: Data)              // what the motor is about to see; not journaled
+    case frame(step: Int, jpeg: Data)              // what the model is about to see; not journaled
     case step(StepRecord)
     case parseError(step: Int, t: Double, error: String, raw: String)
     case stop(reason: StopReason, steps: Int, seconds: Double, parseErrors: Int, latencyP50Ms: Double)
@@ -212,7 +175,7 @@ public struct RunSnapshot: Equatable {
     }
 
     public struct LogLine: Equatable, Identifiable {
-        public enum Kind: Equatable { case thought, action, problem, status }
+        public enum Kind: Equatable { case action, problem, status }
         public var id: Int
         public var kind: Kind
         public var text: String
@@ -226,7 +189,6 @@ public struct RunSnapshot: Equatable {
     public var steps = 0
     public var parseErrors = 0
     public var seconds = 0.0
-    public var lastThought = ""
     public var lastAction = ""
     public var lastLatencyMs = 0.0
     public var latencyP50Ms = 0.0
@@ -271,13 +233,7 @@ public struct RunSnapshot: Equatable {
             seconds = s.t
             lastLatencyMs = s.latencyMs
             lastAction = s.summary
-            if !s.thought.isEmpty {
-                lastThought = s.thought
-                append(.thought, s.thought)
-            }
-            if !(s.dx == 0 && s.dy == 0 && s.wheel == 0 && s.keys.allSatisfy { $0.isEmpty }) {
-                append(.action, "\(ChunkMode(rawValue: s.mode)?.label ?? s.mode): \(s.summary)")
-            }
+            append(.action, s.summary)
         case .parseError(_, _, let error, _):
             parseErrors += 1
             append(.problem, "Unreadable reply: \(error)")
@@ -296,141 +252,116 @@ public struct RunSnapshot: Equatable {
 
 public final class SessionRunner {
     private let desktop: Desktop
-    private let motor: MotorService
+    private let client: VisionService
     private let config: RunConfig
     private let stop: StopSignal
+    private let startMonitor: () -> Bool
     private let emit: (RunEvent) -> Void
-    private let executor: ChunkExecutor
-    private let executorQueue = DispatchQueue(label: "openskydive.executor", qos: .userInteractive)
 
-    /// `emit` is called from the loop's task, in order.
-    public init(desktop: Desktop, motor: MotorService, config: RunConfig, stop: StopSignal,
-                emit: @escaping (RunEvent) -> Void) {
+    public init(desktop: Desktop, client: VisionService, config: RunConfig, stop: StopSignal,
+                startMonitor: @escaping () -> Bool, emit: @escaping (RunEvent) -> Void) {
         self.desktop = desktop
-        self.motor = motor
+        self.client = client
         self.config = config
         self.stop = stop
+        self.startMonitor = startMonitor
         self.emit = emit
-        executor = ChunkExecutor(device: desktop.input, sliceSeconds: config.sliceSeconds,
-                                 allowKeyboard: config.allowKeyboard, dryRun: config.dryRun)
     }
 
-    /// Where the pointer should be after the loop's own last move.
-    public var expectedCursor: (x: Int, y: Int)? { executor.expectedCursor }
-
-    private static func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
-
-    private func sleep(_ seconds: Double) async {
-        guard seconds > 0 else { return }
-        try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
-    }
-
-    private func humanMoved() -> Bool {
-        guard config.humanStop, !config.dryRun, let expected = executor.expectedCursor else { return false }
-        let at = desktop.input.cursorPosition()
-        let dx = Double(at.x - expected.x), dy = Double(at.y - expected.y)
-        return (dx * dx + dy * dy).squareRoot() > config.humanStopDistance
-    }
+    private static func now() -> Double { ProcessInfo.processInfo.systemUptime }
 
     public func run() async -> RunResult {
         var result = RunResult(reason: .aborted)
         var started = Self.now()
-        let executor = self.executor
-        stop.onRequest { executor.abort() }
+        var history: [String] = []
+        var crop: PixelRect?
+        let executor = ActionExecutor(device: desktop.input, config: config, stop: stop)
         emit(.connecting(objective: config.objective, dryRun: config.dryRun))
-
         do {
-            _ = try await motor.health()
-            try await motor.reset()
+            try await client.checkModel()
+            try Task.checkCancellation()
             let screen = desktop.input.screenSize()
-            let scaleX = Double(screen.width) / Double(MotorFrame.width)
-            let scaleY = Double(screen.height) / Double(MotorFrame.height)
             emit(.start(objective: config.objective, screen: [screen.width, screen.height],
-                        desktop: desktop.name, dryRun: config.dryRun, actionOnly: config.actionOnly))
+                        desktop: desktop.name, dryRun: config.dryRun))
 
-            if config.countdownSeconds > 0 && !config.dryRun {
-                var remaining = config.countdownSeconds
-                while remaining > 0 && stop.requested == nil {
-                    emit(.countdown(remaining: remaining))
-                    let tick = min(1.0, remaining)
-                    await sleep(tick)
-                    remaining -= tick
-                }
+            if !config.dryRun && !startMonitor() {
+                throw DesktopError("Cannot listen for takeover. Check macOS input permissions.")
+            }
+            var remaining = config.dryRun ? 0 : config.countdownSeconds
+            while remaining > 0 && stop.requested == nil {
+                emit(.countdown(remaining: remaining))
+                let tick = min(1.0, remaining)
+                try await Task.sleep(for: .seconds(tick))
+                remaining -= tick
             }
 
-            executor.resetExpectedCursor()
             started = Self.now()
-            var idleRun = 0
-            var parseRun = 0
-            if stop.requested == nil { emit(.control) }
-
-            loop: while true {
-                let elapsed = Self.now() - started
-                if let why = stop.requested { result.reason = why; break }
-                if config.maxSeconds > 0 && elapsed >= config.maxSeconds { result.reason = .timeLimit; break }
-                if config.maxSteps > 0 && result.steps >= config.maxSteps { result.reason = .stepLimit; break }
-                if humanMoved() { result.reason = .humanInput; break }
-
+            let timer = Task { [config, stop] in
+                guard config.maxSeconds > 0 else { return }
+                try await Task.sleep(for: .seconds(config.maxSeconds))
+                stop.request(.timeLimit)
+            }
+            defer { timer.cancel() }
+            var expected = desktop.input.cursorPosition()
+            func checkSafety() throws {
+                try Task.checkCancellation()
+                if config.maxSeconds > 0 && Self.now() - started >= config.maxSeconds {
+                    stop.request(.timeLimit)
+                }
+                if stop.requested != nil { throw CancellationError() }
+                guard screen == desktop.input.screenSize() else { throw DesktopError("Display size changed.") }
+                if !config.dryRun {
+                    let at = desktop.input.cursorPosition()
+                    if hypot(Double(at.x - expected.x), Double(at.y - expected.y)) > 12 {
+                        stop.request(.humanInput)
+                        throw CancellationError()
+                    }
+                }
+            }
+            try checkSafety()
+            emit(.control)
+            result.reason = .stepLimit
+            for step in 0..<max(0, config.maxSteps) {
+                try checkSafety()
                 let captureStarted = Self.now()
-                let frame = try await desktop.captureMotorFrame(jpegQuality: config.jpegQuality)
+                let frame = try await desktop.capture(crop: crop)
                 let captureMs = (Self.now() - captureStarted) * 1000
-                let step = result.steps
+                try checkSafety()
                 emit(.frame(step: step, jpeg: frame.jpeg))
-                let hint = config.hint.isEmpty ? nil : config.hint
-                let reply = try await motor.act(frameJPEG: frame.jpeg, objective: config.objective,
-                                                hint: hint, actionOnly: config.actionOnly)
-                result.latenciesMs.append(reply.latencyMs)
-                if let why = stop.requested { result.reason = why; break }
-
-                let action: Action
+                let sent = Self.now()
+                let action: VisionAction
                 do {
-                    action = try parseAction(reply.text)
-                } catch {
+                    action = try await client.next(frame: frame, objective: config.objective,
+                                                   history: history, allowKeyboard: config.allowKeyboard)
+                } catch let error as VisionError where error.invalidTool {
                     result.parseErrors += 1
-                    parseRun += 1
-                    emit(.parseError(step: step, t: elapsed, error: "\(error)", raw: String(reply.text.prefix(400))))
-                    if parseRun >= config.maxParseErrors { result.reason = .parseErrors; break loop }
-                    continue
-                }
-                parseRun = 0
-
-                // The pointer may have been grabbed while the motor was thinking.
-                if humanMoved() { result.reason = .humanInput; break }
-
-                let plan = planChunk(action, scaleX: scaleX, scaleY: scaleY, heldMouseAtStart: executor.mouseHeld)
-                let completed: Bool = await withCheckedContinuation { cont in
-                    executorQueue.async { cont.resume(returning: executor.execute(plan)) }
-                }
-                result.steps += 1
-                emit(.step(StepRecord(
-                    step: step, t: elapsed, latencyMs: reply.latencyMs, captureMs: captureMs,
-                    cursor: [frame.cursor.x, frame.cursor.y], mode: plan.mode.rawValue,
-                    dx: action.dx, dy: action.dy, wheel: action.wheel,
-                    keys: action.keys.map { $0.sorted() }, thought: action.thought, hint: hint,
-                    raw: String(reply.text.prefix(400)), summary: action.summary)))
-
-                if !completed { result.reason = stop.requested ?? .aborted; break }
-                if config.stopOnDone && action.isNoop && thoughtSignalsDone(action.thought) {
-                    result.reason = .modelDone
+                    result.reason = .parseErrors
+                    emit(.parseError(step: step, t: Self.now() - started, error: error.description, raw: ""))
                     break
                 }
-                idleRun = action.isNoop ? idleRun + 1 : 0
-                if config.idleStopSteps > 0 && idleRun >= config.idleStopSteps { result.reason = .modelIdle; break }
-                await sleep(config.settleSeconds)
+                let latency = (Self.now() - sent) * 1000
+                result.latenciesMs.append(latency)
+                try checkSafety()
+                expected = try executor.execute(action, frame: frame)
+                history.append(action.summary)
+                result.steps += 1
+                emit(.step(StepRecord(step: step, t: Self.now() - started, latencyMs: latency, captureMs: captureMs,
+                                      cursor: [frame.cursor.x, frame.cursor.y], mode: config.dryRun ? "preview" : "vision",
+                                      summary: action.summary)))
+                if action == .done { result.reason = .modelDone; break }
+                if action == .askUser { result.reason = .approvalRequired; break }
+                if case .zoom(let region) = action { crop = region } else { crop = nil }
+                try await Task.sleep(for: .seconds(config.settleSeconds))
             }
         } catch let error as DesktopError {
-            result.reason = stop.requested ?? .desktopError(error.description)
-        } catch let error as MotorError {
-            result.reason = stop.requested ?? .motorError(error.description)
+            result.reason = .desktopError(error.description)
+        } catch is CancellationError {
+            result.reason = .aborted
         } catch {
-            result.reason = stop.requested ?? .motorError("\(error)")
+            result.reason = .modelError(error.localizedDescription)
         }
 
-        // Whatever happened, nothing stays held.
-        executor.abort()
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            executorQueue.async { executor.releaseAll(); cont.resume() }
-        }
+        result.reason = stop.requested ?? result.reason
         result.seconds = Self.now() - started
         emit(.stop(reason: result.reason, steps: result.steps, seconds: result.seconds,
                    parseErrors: result.parseErrors, latencyP50Ms: result.latencyP50Ms))
@@ -440,8 +371,7 @@ public final class SessionRunner {
 
 // MARK: - Trace
 
-/// Writes a run's events as JSON lines, in the same shape as the Python
-/// harness (`trace.jsonl`), so one tool can read runs from either.
+/// Write timing and action summaries without persisting the model's raw response.
 public final class TraceWriter {
     private let handle: FileHandle
     public let url: URL
@@ -467,13 +397,12 @@ public final class TraceWriter {
         switch event {
         case .connecting, .countdown, .control, .frame:
             return nil
-        case .start(let objective, let screen, let desktop, let dryRun, let actionOnly):
+        case .start(let objective, let screen, let desktop, let dryRun):
             return ["event": "start", "objective": objective, "screen": screen, "desktop": desktop,
-                    "dry_run": dryRun, "action_only": actionOnly]
+                    "dry_run": dryRun, "model": VisionClient.model]
         case .step(let s):
             return ["event": "step", "step": s.step, "t": round(s.t, 3), "latency_ms": round(s.latencyMs, 1),
-                    "capture_ms": round(s.captureMs, 1), "cursor": s.cursor, "mode": s.mode, "dx": s.dx, "dy": s.dy, "wheel": s.wheel,
-                    "keys": s.keys, "thought": s.thought, "hint": s.hint ?? NSNull(), "raw": s.raw]
+                    "capture_ms": round(s.captureMs, 1), "cursor": s.cursor, "mode": s.mode, "action": s.summary]
         case .parseError(let step, let t, let error, let raw):
             return ["event": "parse_error", "step": step, "t": round(t, 3), "error": error, "raw": raw]
         case .stop(let reason, let steps, let seconds, let parseErrors, let p50):

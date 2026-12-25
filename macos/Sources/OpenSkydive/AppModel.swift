@@ -3,7 +3,7 @@ import Observation
 import SkydiveCore
 import SkydiveMac
 
-/// Whether the configured motor answers.
+/// Whether the local DeepSeek server answers.
 enum ConnectionState: Equatable {
     case unknown
     case checking
@@ -54,8 +54,6 @@ final class AppModel {
     static let shared = AppModel()
 
     let paths: AppPaths
-    let hardware = HardwareInfo.current()
-    let models: [ModelEntry]
 
     var settings: AppSettings {
         didSet {
@@ -102,7 +100,6 @@ final class AppModel {
         paths = AppPaths.standard()
         store = SettingsStore(url: paths.settings)
         settings = store.load()
-        models = ModelCatalog.models(for: hardware)
     }
 
     var isRunning: Bool { active != nil }
@@ -148,7 +145,6 @@ final class AppModel {
         } catch {
             notice = "Could not save settings: \(error.localizedDescription)"
         }
-        if settings.motorURL != old.motorURL { checkConnection(after: 0.6) }
         if settings.localControlEnabled != old.localControlEnabled || settings.localControlPort != old.localControlPort {
             restartControlServer()
         }
@@ -182,30 +178,22 @@ final class AppModel {
 
     // MARK: Connection
 
-    func checkConnection(after delay: Double = 0) {
-        connectionTask?.cancel()
+    func checkConnection() {
         guard active == nil else { return }
-        guard let client = MotorClient(urlString: settings.motorURL) else {
-            connection = .failed("That is not a valid http:// address.")
-            return
-        }
+        connectionTask?.cancel()
         connection = .checking
         connectionTask = Task { [weak self] in
-            if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1e9)) }
-            guard !Task.isCancelled else { return }
             let started = Date()
             do {
-                let health = try await client.health()
+                try await VisionClient().checkModel()
                 guard !Task.isCancelled else { return }
-                self?.connection = .ready(engine: health.engine, pingMs: Date().timeIntervalSince(started) * 1000)
+                self?.connection = .ready(engine: VisionClient.model, pingMs: Date().timeIntervalSince(started) * 1000)
             } catch {
                 guard !Task.isCancelled else { return }
-                self?.connection = .failed("\(error)")
+                self?.connection = .failed(error.localizedDescription)
             }
         }
     }
-
-    // MARK: Running
 
     /// Why a run cannot start right now, or nil if it can.
     func refusal(objective: String, dryRun: Bool) -> String? {
@@ -218,35 +206,33 @@ final class AppModel {
         if !dryRun && !permissions.accessibility {
             return "Allow Accessibility first, so the model can move the pointer. Watch only works without it."
         }
-        if MotorClient(urlString: settings.motorURL) == nil {
-            return "The model address is not a valid http:// address."
-        }
         return nil
     }
 
     /// Starts a run. Returns the reason if it was refused.
     @discardableResult
-    func start(objective: String? = nil, dryRun: Bool? = nil) -> String? {
-        let text = (objective ?? goalDraft).trimmingCharacters(in: .whitespacesAndNewlines)
-        let dry = dryRun ?? watchOnly
+    func start() -> String? {
+        let text = goalDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let dry = watchOnly
         if let why = refusal(objective: text, dryRun: dry) {
             notice = why
             return why
         }
-        guard let motor = MotorClient(urlString: settings.motorURL) else { return "invalid address" }
         notice = nil
         connectionTask?.cancel()
         settings.remember(objective: text)
 
         let config = settings.runConfig(objective: text, dryRun: dry)
         let stop = StopSignal()
-        let desktop = MacDesktop(ctrlAsCommand: settings.ctrlAsCommand)
+        let desktop = MacDesktop()
         let directory = paths.newRunDirectory()
         let trace = try? TraceWriter(directory: directory)
         lastRunDirectory = directory
 
         let saveFrames = settings.saveFrames
-        let runner = SessionRunner(desktop: desktop, motor: motor, config: config, stop: stop) { [weak self] event in
+        let monitor = HumanInputMonitor { _ in stop.request(.humanInput) }
+        let runner = SessionRunner(desktop: desktop, client: VisionClient(), config: config, stop: stop,
+                                   startMonitor: { monitor.start() }) { [weak self] event in
             trace?.write(event)
             if saveFrames, case .frame(let step, let jpeg) = event {
                 try? jpeg.write(to: directory.appendingPathComponent(String(format: "frame_%05d.jpg", step)))
@@ -255,7 +241,6 @@ final class AppModel {
                 MainActor.assumeIsolated { self?.handle(event, from: stop) }
             }
         }
-        let monitor = HumanInputMonitor { _ in stop.request(.humanInput) }
         active = ActiveRun(stop: stop, monitor: monitor, dryRun: dry)
         // Show the new run at once. The loop's own first event says the same
         // thing and arrives a moment later; applying it twice changes nothing.
@@ -288,11 +273,10 @@ final class AppModel {
         case .start:
             // The model answered; get out of the way so the desktop is in front.
             if !active.dryRun { NSApp.hide(nil) }
-        case .control:
-            if settings.stopOnHumanInput && !active.dryRun { _ = active.monitor.start() }
         case .stop(let reason, _, _, _, _):
             active.monitor.stop()
             self.active = nil
+            checkConnection()
             overlay.hide(after: 5)
             if !active.dryRun && reason != .humanInput && reason != .userStop {
                 NSApp.unhideWithoutActivation()
@@ -322,8 +306,8 @@ final class AppModel {
     }
 
     func currentFrame() async throws -> Data {
-        let desktop = MacDesktop(ctrlAsCommand: settings.ctrlAsCommand)
-        return try await desktop.captureMotorFrame(jpegQuality: 78).jpeg
+        let desktop = MacDesktop()
+        return try await desktop.capture(crop: nil).jpeg
     }
 
     // MARK: Local control surface
@@ -373,12 +357,11 @@ final class AppModel {
             "app": "OpenSkydive",
             "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev",
             "permissions": ["screen_recording": permissions.screenRecording, "accessibility": permissions.accessibility],
-            "motor_url": settings.motorURL,
-            "connection": connectionText,
+            "connection": connectionText, "model": VisionClient.model,
             "run": [
                 "phase": phase, "objective": run.objective, "dry_run": run.dryRun, "steps": run.steps,
                 "seconds": (run.seconds * 100).rounded() / 100, "parse_errors": run.parseErrors,
-                "last_thought": run.lastThought, "last_action": run.lastAction,
+                "last_action": run.lastAction,
                 "latency_p50_ms": (run.latencyP50Ms * 10).rounded() / 10, "stop_reason": stopReason,
             ] as [String: Any],
             "run_dir": lastRunDirectory?.path ?? NSNull(),
@@ -390,12 +373,6 @@ final class AppModel {
         case ("GET", "/status"):
             refreshPermissions()
             return .json(statusJSON())
-        case ("GET", "/frame.jpg"):
-            do {
-                return ControlServer.Response(status: 200, contentType: "image/jpeg", body: try await currentFrame())
-            } catch {
-                return .json(["error": "\(error)"], status: 500)
-            }
         case ("POST", "/stop"):
             stop()
             return .json(["ok": true])
@@ -410,13 +387,7 @@ final class AppModel {
                 stop()
                 return .json(["ok": true, "stopped": true])
             }
-            guard let text = body["text"] as? String else {
-                return .json(["error": "expected {\"text\": ...} or {\"emergency\": true}"], status: 400)
-            }
-            if let why = start(objective: text, dryRun: body["dry_run"] as? Bool ?? false) {
-                return .json(["ok": false, "refused": why], status: 409)
-            }
-            return .json(["ok": true])
+            return .json(["error": "Start a run from the app."], status: 403)
         default:
             return .json(["error": "not found"], status: 404)
         }

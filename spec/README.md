@@ -1,9 +1,8 @@
 # The contract, as test vectors
 
-The motor contract (prompt, action grammar, how a chunk is turned into input)
-is described in [docs/PROTOCOL.md](../docs/PROTOCOL.md) and implemented more
-than once: the Python harness and the Mac app each have their own copy, in
-their own language. This folder is what keeps those copies the same.
+These vectors test the [9B motor protocol](../docs/PROTOCOL.md) used by the
+Python harness. The [native Mac client](../macos/README.md) has separate tests
+for DeepSeek vision tools.
 
 `vectors/contract.json` is a list of inputs with the exact output the contract
 requires:
@@ -23,10 +22,7 @@ python spec/generate_vectors.py           # rewrite the file
 python spec/generate_vectors.py --check   # fail if it is out of date
 ```
 
-Each implementation runs them in its own tests:
-
-- Python: `pytest tests/test_vectors.py` (also fails if the file is stale).
-- Mac app: `cd macos && swift run skydive-selftest`.
+Run `pytest tests/test_vectors.py` to check the Python implementation and detect stale vectors.
 
 To change the contract, change the Python reference, regenerate, and bring the
 other implementations back to green. A new implementation (another language,

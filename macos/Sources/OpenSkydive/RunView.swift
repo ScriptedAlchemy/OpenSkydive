@@ -15,7 +15,7 @@ struct RunView: View {
                     MarkShape().fill(Brand.orange).frame(width: 40, height: 40)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("OpenSkydive").font(.title.weight(.semibold))
-                        Text("Real-time computer use, on open models you run yourself.")
+                        Text("Screen control with local DeepSeek-V4.1-Flash-1214.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                 }
@@ -29,7 +29,6 @@ struct RunView: View {
                             .font(.title3)
                             .lineLimit(1...4)
                             .focused($goalFocused)
-                            .onSubmit { model.start() }
                         Divider()
                         HStack(spacing: 12) {
                             Toggle("Watch only", isOn: $model.watchOnly)
@@ -69,7 +68,7 @@ struct RunView: View {
 
                 if model.run.phase != .idle { RunStatusCard() }
 
-                Text("Supervised use only. While it is in control, moving the mouse or pressing any key hands control straight back to you. This is a pre-alpha model: it can click the wrong thing, so try it where a wrong click is harmless.")
+                Text("Supervised use only. While it is in control, moving the mouse or pressing any key hands control straight back to you. Check the active window before starting. Stop if the model targets the wrong control.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -109,9 +108,9 @@ struct SetupChecklist: View {
     private var connectionDetail: String {
         switch model.connection {
         case .ready: return "Connected."
-        case .checking: return "Checking \(model.settings.motorURL)"
-        case .failed: return "Nothing answered at \(model.settings.motorURL)"
-        case .unknown: return model.settings.motorURL
+        case .checking: return "Checking local DeepSeek"
+        case .failed(let why): return why
+        case .unknown: return VisionClient.model
         }
     }
 
@@ -141,7 +140,7 @@ struct RunStatusCard: View {
         case .connecting: return "Connecting to the model"
         case .countdown(let remaining): return "Taking control in \(Int(remaining.rounded(.up)))"
         case .running: return model.run.dryRun ? "Watching only" : "In control"
-        case .finished(let reason): return reason.message
+        case .finished(let reason): return "Last run · " + reason.message
         }
     }
 
@@ -169,8 +168,8 @@ struct RunStatusCard: View {
                     metric("Decisions", String(format: "%.1f /s", run.stepsPerSecond))
                     metric("Model reply", String(format: "%.0f ms", run.isActive ? run.lastLatencyMs : run.latencyP50Ms))
                 }
-                if !run.lastThought.isEmpty {
-                    Text(run.lastThought)
+                if !run.lastAction.isEmpty {
+                    Text(run.lastAction)
                         .font(.callout)
                         .italic()
                         .foregroundStyle(.secondary)

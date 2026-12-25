@@ -41,9 +41,8 @@ They can be the same machine or two machines. The harness comes in three forms:
 
 - **`openskydive` CLI** (this page): the motor alone. One command, one goal, no other models.
   The quickest way to see the model work.
-- **The Mac app** ([`macos/`](macos/)): the motor alone, as a native app for a Mac that reaches a
-  GPU machine over the network. It walks you through the macOS permissions, shows when it is in
-  control, and hands control back when you touch the mouse or keyboard.
+- **The [native Mac app](macos/README.md)** uses a private DeepSeek-V4.1-Flash-1214
+  vision server. Its setup and protocol are separate from the 9B quickstart below.
 - **The full runtime** ([`affordance/`](affordance/)): the motor plus a planner model that watches
   and decides when a goal is met, plus a voice lane, so you can speak goals and say "stop". This is
   what the demos use. See [Talk to it](#talk-to-it-the-full-runtime).
@@ -210,8 +209,7 @@ fast network works best.
 one. [docs/SANDBOX.md](docs/SANDBOX.md) shows a virtual X display you can
 watch over VNC; nothing the model does there can reach your own session.
 
-**On a Mac.** Build the app in [`macos/`](macos/README.md) and point it at your
-GPU machine. [docs/MACOS.md](docs/MACOS.md) covers the two permissions macOS
+**On a Mac.** Follow the [native DeepSeek setup](macos/README.md). [docs/MACOS.md](docs/MACOS.md) covers the two permissions macOS
 asks for and the current caveats, and the command line route.
 
 **With voice and a planner.** See [Talk to it](#talk-to-it-the-full-runtime) above.
